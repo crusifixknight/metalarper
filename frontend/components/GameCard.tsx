@@ -33,6 +33,15 @@ export default function GameCard({
             {game.title}
           </div>
         )}
+
+        {game.age_rating && (
+          <span
+            className="absolute right-1.5 top-1.5 rounded bg-black/70 px-1.5 py-0.5 text-xs font-semibold text-white backdrop-blur-sm"
+            title="Возрастной рейтинг"
+          >
+            {game.age_rating}
+          </span>
+        )}
       </div>
 
       {/* Title */}

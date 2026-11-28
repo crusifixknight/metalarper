@@ -153,8 +153,8 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/FilterSidebar.tsx` | GET filter form (`genres`, `year_from`/`year_to`, `developer`, `sort`), `FILTER_FORM_ID` for the search box, and a skeleton |
 | `frontend/components/CatalogSearch.tsx` | search box in the header: input and magnifier button are bound to the filter form (`form={FILTER_FORM_ID}`), plus a skeleton |
 | `frontend/components/CatalogResults.tsx` | filtered request, sorting, pagination, "empty" / "no such page" / "invalid filter" / "API unavailable" states |
-| `frontend/components/GameCard.tsx` | catalog grid card (`next/image`, title, genres, year, developer) |
-| `frontend/components/GameMeta.tsx` | compact game metadata: stars, age rating, last update, current players, Steam link |
+| `frontend/components/GameCard.tsx` | catalog grid card (`next/image`, age-rating badge, title, genres, year, developer) |
+| `frontend/components/GameMeta.tsx` | compact game metadata: stars, last update, current players, Steam link |
 | `frontend/components/StarRating.tsx` | five-star fractional rating with an accessible label |
 | `frontend/components/GameMiniCard.tsx` | compact card for related and recommended games |
 | `frontend/components/CatalogSkeleton.tsx` | catalog skeleton with `CATALOG_PAGE_SIZE` cards |
@@ -162,7 +162,7 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/auth/AuthMenu.tsx` | client popover with the «Войти» button that switches between login and registration |
 | `frontend/components/auth/LoginForm.tsx` | client login form (`useActionState` + `loginAction`) |
 | `frontend/components/auth/RegisterForm.tsx` | client registration form (`useActionState` + `registerAction`) |
-| `frontend/app/games/[slug]/page.tsx` | game detail page: cover, `GameMeta`, description, related and recommended sections; `ApiError(404)` → `notFound()` |
+| `frontend/app/games/[slug]/page.tsx` | game detail page: cover with the age-rating badge, `GameMeta`, description, related and recommended sections; `ApiError(404)` → `notFound()` |
 | `frontend/app/error.tsx` | client error boundary |
 | `frontend/app/not-found.tsx` | 404 page |
 | `frontend/next.config.ts` | `cacheComponents`, `partialPrefetching`, `images.remotePatterns` derived from `API_URL` |
@@ -377,10 +377,10 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
 - `PAGE_SIZE` (12) in the DRF settings and `CATALOG_PAGE_SIZE` in
   `frontend/lib/api.ts` are linked manually: update both when changing the page
   size (the catalog skeleton takes the constant from `lib/api.ts`).
-- `GameCard` (the catalog grid) deliberately shows only title, genres, year,
-  and developer. Steam data, `age_rating`, related and recommended games are
-  rendered on the game page (`GameMeta`, `StarRating`, `GameMiniCard`), so do not
-  assume the grid shows Steam metadata.
+- `GameCard` (the catalog grid) shows the cover with an `age_rating` badge,
+  title, genres, year, and developer. Steam data, related and recommended games
+  are rendered on the game page (`GameMeta`, `StarRating`, `GameMiniCard`), so
+  do not assume the grid shows Steam metadata.
 - Steam refresh runs as a daemon thread inside the web process: best-effort and
   lost on restart. For production reliability use `manage.py refresh_steam` from
   cron (or a worker); multi-worker deployments share the DB cache, but the
