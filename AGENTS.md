@@ -162,7 +162,7 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/auth/AuthMenu.tsx` | client popover with the «Войти» button that switches between login and registration |
 | `frontend/components/auth/LoginForm.tsx` | client login form (`useActionState` + `loginAction`) |
 | `frontend/components/auth/RegisterForm.tsx` | client registration form (`useActionState` + `registerAction`) |
-| `frontend/app/games/[slug]/page.tsx` | game detail page: cover, `GameMeta`, description, related and recommended sections; `ApiError(404)` → `notFound()` |
+| `frontend/app/games/[slug]/page.tsx` | game detail page: cover with the age-rating badge, `GameMeta`, description, related and recommended sections; `ApiError(404)` → `notFound()` |
 | `frontend/app/error.tsx` | client error boundary |
 | `frontend/app/not-found.tsx` | 404 page |
 | `frontend/next.config.ts` | `cacheComponents`, `partialPrefetching`, `images.remotePatterns` derived from `API_URL` |

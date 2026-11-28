@@ -64,6 +64,15 @@ async function GameDetails({ params }: GamePageProps) {
               {game.title}
             </div>
           )}
+
+          {game.age_rating && (
+            <span
+              className="absolute right-2 top-2 rounded bg-black/70 px-2 py-0.5 text-xs font-semibold text-white backdrop-blur-sm"
+              title="Возрастной рейтинг"
+            >
+              {game.age_rating}
+            </span>
+          )}
         </div>
 
         {/* Information */}
