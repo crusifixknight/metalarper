@@ -37,15 +37,6 @@ export default function GameMeta({ game }: { game: Game }) {
         <StarRating rating={rating} votes={game.steam?.rating_votes} />
       )}
 
-      {game.age_rating && (
-        <span
-          className="rounded border border-gray-300 px-1.5 py-0.5 font-medium text-gray-700 dark:border-gray-600 dark:text-gray-200"
-          title="Возрастной рейтинг"
-        >
-          {game.age_rating}
-        </span>
-      )}
-
       {lastUpdated && (
         <span title="Последнее обновление игры">
           Обновлено {formatDate(lastUpdated)}
