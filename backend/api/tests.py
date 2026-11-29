@@ -1,10 +1,11 @@
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
 
 from django.core.management import call_command
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -12,6 +13,7 @@ from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from . import services, steam
+from .apps import MODERATOR_GROUP, MODERATOR_PERMISSIONS, create_moderator_group
 from .models import Developer, Game, Genre, SteamSnapshot
 
 User = get_user_model()
@@ -654,3 +656,127 @@ class GameRelationsTests(APITestCase):
         ids = [game["id"] for game in response.data["recommended_games"]]
 
         self.assertIn(self.delta.id, ids)
+
+
+class ModeratorRoleTests(TestCase):
+    """The moderator role is a group with game permissions only."""
+
+    def setUp(self):
+        self.group = Group.objects.get(name=MODERATOR_GROUP)
+        self.developer = Developer.objects.create(name="Studio")
+        self.genre = Genre.objects.create(name="RPG")
+
+    def _expected_codenames(self):
+        return {codename for _, codename in MODERATOR_PERMISSIONS}
+
+    def _permission_codenames(self):
+        return set(self.group.permissions.values_list("codename", flat=True))
+
+    def _create_user(self, username="moderator", is_staff=True):
+        # No password: tests use force_login, and hashing is unnecessarily slow.
+        user = User.objects.create_user(username=username, is_staff=is_staff)
+        user.groups.add(self.group)
+        return user
+
+    def _login(self, user):
+        self.client.force_login(user)
+
+    def test_group_and_permissions_are_created_by_migrations(self):
+        self.assertEqual(self._permission_codenames(), self._expected_codenames())
+
+    def test_setup_is_idempotent(self):
+        create_moderator_group()
+        create_moderator_group()
+
+        self.assertEqual(Group.objects.filter(name=MODERATOR_GROUP).count(), 1)
+        self.assertEqual(self._permission_codenames(), self._expected_codenames())
+
+    def test_moderator_has_game_permissions_only(self):
+        user = self._create_user()
+
+        self.assertEqual(
+            user.get_all_permissions(),
+            {f"api.{codename}" for codename in self._expected_codenames()},
+        )
+
+    def test_moderator_can_open_game_admin(self):
+        user = self._create_user()
+        self._login(user)
+
+        self.assertEqual(
+            self.client.get(reverse("admin:api_game_changelist")).status_code, 200
+        )
+        self.assertEqual(
+            self.client.get(reverse("admin:api_game_add")).status_code, 200
+        )
+
+    def test_moderator_can_create_game(self):
+        user = self._create_user()
+        self._login(user)
+
+        response = self.client.post(
+            reverse("admin:api_game_add"),
+            {
+                "title": "New Game",
+                "release_year": 2020,
+                "developer": self.developer.pk,
+                "_save": "Save",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        game = Game.objects.get(title="New Game")
+        self.assertEqual(game.slug, "new-game")
+        self.assertEqual(game.developer, self.developer)
+
+    def test_moderator_can_delete_game(self):
+        game = Game.objects.create(
+            title="Old Game", release_year=2001, developer=self.developer
+        )
+        user = self._create_user()
+        self._login(user)
+
+        self.assertEqual(
+            self.client.get(
+                reverse("admin:api_game_delete", args=[game.pk])
+            ).status_code,
+            200,
+        )
+        response = self.client.post(
+            reverse("admin:api_game_delete", args=[game.pk]), {"post": "yes"}
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Game.objects.filter(pk=game.pk).exists())
+
+    def test_moderator_cannot_add_directories(self):
+        user = self._create_user()
+        self._login(user)
+
+        self.assertEqual(
+            self.client.get(reverse("admin:api_developer_add")).status_code, 403
+        )
+        self.assertEqual(
+            self.client.get(reverse("admin:api_genre_add")).status_code, 403
+        )
+
+    def test_moderator_can_view_directories(self):
+        user = self._create_user()
+        self._login(user)
+
+        self.assertEqual(
+            self.client.get(reverse("admin:api_developer_changelist")).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(reverse("admin:api_genre_changelist")).status_code, 200
+        )
+
+    def test_non_staff_user_is_redirected_from_admin(self):
+        user = self._create_user(username="player", is_staff=False)
+        self._login(user)
+
+        response = self.client.get(reverse("admin:api_game_changelist"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("admin:login"), response["Location"])
