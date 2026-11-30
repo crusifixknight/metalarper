@@ -195,4 +195,4 @@ class ReviewSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         )
-        read_only_fields = fields
+        read_only_fields = ("id", "author", "created_at", "updated_at")

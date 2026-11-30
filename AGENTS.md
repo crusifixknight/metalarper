@@ -109,16 +109,17 @@ cd frontend; npm run lint
 cd frontend; npm run build
 ```
 
-Automated tests exist only on the backend (`backend/api/tests.py`, 52 tests):
+Automated tests exist only on the backend (`backend/api/tests.py`, 64 tests):
 the list is public and paginated, detail by slug, `age_rating` is returned,
 unique slug generation; filters by genre/developer/year range/search, including
 `400` on an unknown slug or non-numeric year, and the `/api/genres/`,
 `/api/developers/` directories; user authentication (registration validation,
-duplicates, password rules, login errors, issued and refreshed JWTs); the public
-per-game review list (scoped to the game, author exposed without email, newest
-first, `404` for an unknown slug); Steam snapshot caching with the TTL/stale
-flag, star calculation, and the `refresh_steam` command; `related_games` and
-genre-based `recommended_games`.
+duplicates, password rules, login errors, issued and refreshed JWTs); reviews
+(public per-game list scoped to the game, author exposed without email, newest
+first, `404` for an unknown slug; authenticated create, duplicate rejection,
+author-only update/delete, `401` for anonymous writes); Steam snapshot caching
+with the TTL/stale flag, star calculation, and the `refresh_steam` command;
+`related_games` and genre-based `recommended_games`.
 External HTTP is mocked in tests. There are no frontend tests.
 
 ## Code map
@@ -132,11 +133,11 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `backend/api/models.py` | `Developer`, `Genre`, `Game`, `Review`, `SteamSnapshot` + `unique_slug()` |
 | `backend/api/serializers.py` | auth serializers (`UserSerializer`, `RegisterSerializer`, `LoginSerializer`); nested `developer`/`genres`, flat `cover`, `steam`, `related_games`, `recommended_games`, `GameBriefSerializer`; review serializers (`ReviewAuthorSerializer`, `ReviewSerializer`) |
 | `backend/api/filters.py` | `GameFilter`: `genres`, `developer`, `year_from`, `year_to`, `search` |
-| `backend/api/views.py` | `GameViewSet` + `GenreViewSet` + `DeveloperViewSet` (`AllowAny`, `lookup_field = "slug"`); `GameReviewListView` (public reviews of one game); `RegisterView` and `LoginView` (public, issue JWTs); list/retrieve trigger background refresh and recommendations |
+| `backend/api/views.py` | `GameViewSet` + `GenreViewSet` + `DeveloperViewSet` (`AllowAny`, `lookup_field = "slug"`); `GameReviewListCreateView` (public review list, authenticated create), `ReviewDetailView` (author-only PATCH/DELETE); `RegisterView` and `LoginView` (public, issue JWTs); list/retrieve trigger background refresh and recommendations |
 | `backend/api/steam.py` | public Steam fetchers (no API key): current players, review summary, last news date |
 | `backend/api/services.py` | `SteamSnapshot` cache: TTL, stale-while-revalidate, background refresh, genre recommendations |
 | `backend/api/management/commands/refresh_steam.py` | cron/pre-warm command for the Steam cache (`--force`) |
-| `backend/api/urls.py` | DRF `DefaultRouter`: `games`, `genres`, `developers`; plus `games/<slug>/reviews/`, `auth/register/`, `auth/login/`, `auth/refresh/` |
+| `backend/api/urls.py` | DRF `DefaultRouter`: `games`, `genres`, `developers`; plus `games/<slug>/reviews/`, `reviews/<id>/`, `auth/register/`, `auth/login/`, `auth/refresh/` |
 | `backend/api/admin.py` | registers all five models; `SteamSnapshot` is read-only |
 
 ### Frontend
@@ -175,6 +176,9 @@ External HTTP is mocked in tests. There are no frontend tests.
 GET /api/games/?page=N   -> { count, next, previous, results: [Game] }
 GET /api/games/<slug>/   -> Game
 GET /api/games/<slug>/reviews/ -> { count, next, previous, results: [Review] }
+POST /api/games/<slug>/reviews/ -> 201 Review       (authenticated)
+PATCH /api/reviews/<id>/  -> 200 Review              (author only)
+DELETE /api/reviews/<id>/ -> 204                     (author only)
 GET /api/genres/         -> { count, next, previous, results: [Genre] }
 GET /api/developers/     -> { count, next, previous, results: [Developer] }
 ```
@@ -249,6 +253,11 @@ steam: {
   `GET /api/games/<slug>/reviews/` is public and paginated (12 per page,
   newest first); an unknown slug → `404`. The author is exposed without email.
   One review per user per game (`UniqueConstraint` on `game` + `author`).
+  `POST /api/games/<slug>/reviews/` requires a JWT and derives `game`/`author`
+  from the URL and the session (payload cannot spoof them); a second review for
+  the same game → `400`. `PATCH`/`DELETE /api/reviews/<id>/` are author-only;
+  another user's review is invisible (`404`, not `403`). `text` is optional,
+  up to 5000 characters.
 
 - Pagination — DRF `PageNumberPagination`, `PAGE_SIZE = 12`; the first-page link
   does not contain `?page=1`.

@@ -4,11 +4,12 @@ from rest_framework_simplejwt.views import TokenRefreshView
 
 from .views import (
     DeveloperViewSet,
-    GameReviewListView,
+    GameReviewListCreateView,
     GameViewSet,
     GenreViewSet,
     LoginView,
     RegisterView,
+    ReviewDetailView,
 )
 
 router = DefaultRouter()
@@ -19,8 +20,13 @@ router.register("developers", DeveloperViewSet, basename="developer")
 urlpatterns = router.urls + [
     path(
         "games/<slug:slug>/reviews/",
-        GameReviewListView.as_view(),
+        GameReviewListCreateView.as_view(),
         name="game-reviews",
+    ),
+    path(
+        "reviews/<int:pk>/",
+        ReviewDetailView.as_view(),
+        name="review-detail",
     ),
     path("auth/register/", RegisterView.as_view(), name="auth-register"),
     path("auth/login/", LoginView.as_view(), name="auth-login"),

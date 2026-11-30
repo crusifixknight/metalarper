@@ -1,7 +1,8 @@
+from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import generics, status, viewsets
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -91,15 +92,65 @@ class DeveloperViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_field = "slug"
 
 
-class GameReviewListView(generics.ListAPIView):
-    """Public list of reviews for one game."""
+class GameReviewListCreateView(generics.ListCreateAPIView):
+    """Reviews of one game.
+
+    Reading is public; posting requires authentication. The author and the
+    game always come from the session and the URL, never from the payload.
+    """
 
     serializer_class = ReviewSerializer
-    permission_classes = [AllowAny]
+
+    def get_permissions(self):
+        if self.request.method == "POST":
+            return [IsAuthenticated()]
+        return [AllowAny()]
+
+    def get_game(self):
+        if not hasattr(self, "_game"):
+            self._game = get_object_or_404(Game, slug=self.kwargs["slug"])
+        return self._game
 
     def get_queryset(self):
-        game = get_object_or_404(Game, slug=self.kwargs["slug"])
-        return Review.objects.filter(game=game).select_related("author")
+        return Review.objects.filter(game=self.get_game()).select_related("author")
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        game = self.get_game()
+        if Review.objects.filter(game=game, author=request.user).exists():
+            return Response(
+                {"detail": "You have already reviewed this game."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            with transaction.atomic():
+                serializer.save(game=game, author=request.user)
+        except IntegrityError:
+            # A concurrent request won the race; the unique constraint fired.
+            return Response(
+                {"detail": "You have already reviewed this game."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        headers = self.get_success_headers(serializer.data)
+        return Response(
+            serializer.data,
+            status=status.HTTP_201_CREATED,
+            headers=headers,
+        )
+
+
+class ReviewDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """Edit or delete your own review; other users' reviews are invisible."""
+
+    serializer_class = ReviewSerializer
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        return Review.objects.filter(
+            author=self.request.user,
+        ).select_related("author")
 
 
 class RegisterView(APIView):
