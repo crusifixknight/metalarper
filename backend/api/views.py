@@ -1,5 +1,6 @@
+from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
-from rest_framework import status, viewsets
+from rest_framework import generics, status, viewsets
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -8,13 +9,14 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from . import services
 from .filters import GameFilter
-from .models import Developer, Game, Genre
+from .models import Developer, Game, Genre, Review
 from .serializers import (
     DeveloperSerializer,
     GameSerializer,
     GenreSerializer,
     LoginSerializer,
     RegisterSerializer,
+    ReviewSerializer,
     UserSerializer,
 )
 
@@ -87,6 +89,17 @@ class DeveloperViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = DeveloperSerializer
     permission_classes = [AllowAny]
     lookup_field = "slug"
+
+
+class GameReviewListView(generics.ListAPIView):
+    """Public list of reviews for one game."""
+
+    serializer_class = ReviewSerializer
+    permission_classes = [AllowAny]
+
+    def get_queryset(self):
+        game = get_object_or_404(Game, slug=self.kwargs["slug"])
+        return Review.objects.filter(game=game).select_related("author")
 
 
 class RegisterView(APIView):

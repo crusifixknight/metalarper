@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils.text import slugify
@@ -110,6 +111,44 @@ class Game(models.Model):
         if not self.slug:
             self.slug = unique_slug(Game, self.title, self.pk)
         super().save(*args, **kwargs)
+
+
+class Review(models.Model):
+    """User review of a game.
+
+    One review per user per game; the author is a required part of the review
+    so the frontend can show who wrote it.
+    """
+
+    game = models.ForeignKey(
+        Game,
+        verbose_name="игра",
+        related_name="reviews",
+        on_delete=models.CASCADE,
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="автор",
+        related_name="reviews",
+        on_delete=models.CASCADE,
+    )
+    text = models.TextField("текст", max_length=5000, blank=True)
+    created_at = models.DateTimeField("создан", auto_now_add=True)
+    updated_at = models.DateTimeField("обновлён", auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        verbose_name = "отзыв"
+        verbose_name_plural = "отзывы"
+        constraints = [
+            models.UniqueConstraint(
+                fields=("game", "author"),
+                name="unique_review_per_game_author",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.author} — {self.game}"
 
 
 class SteamSnapshot(models.Model):

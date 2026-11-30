@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Developer, Game, Genre, SteamSnapshot
+from .models import Developer, Game, Genre, Review, SteamSnapshot
 
 
 @admin.register(Developer)
@@ -39,6 +39,14 @@ class GameAdmin(admin.ModelAdmin):
         ("Каталог", {"fields": ("genres", "related_games", "description", "age_rating", "cover")}),
         ("Steam", {"fields": ("steam_appid",)}),
     )
+
+
+@admin.register(Review)
+class ReviewAdmin(admin.ModelAdmin):
+    list_display = ("game", "author", "created_at")
+    list_filter = ("created_at",)
+    search_fields = ("game__title", "author__username", "text")
+    list_select_related = ("game", "author")
 
 
 @admin.register(SteamSnapshot)

@@ -12,7 +12,7 @@ from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from . import services, steam
-from .models import Developer, Game, Genre, SteamSnapshot
+from .models import Developer, Game, Genre, Review, SteamSnapshot
 
 User = get_user_model()
 
@@ -390,6 +390,114 @@ class RefreshTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("refresh", response.data)
+
+
+class ReviewListTests(APITestCase):
+    def setUp(self):
+        self.developer = Developer.objects.create(name="CD Projekt Red")
+        self.game = Game.objects.create(
+            title="The Witcher 3",
+            release_year=2015,
+            developer=self.developer,
+        )
+        self.other_game = Game.objects.create(
+            title="Cyberpunk 2077",
+            release_year=2020,
+            developer=self.developer,
+        )
+        self.alice = User.objects.create_user(
+            username="alice",
+            email="alice@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.bob = User.objects.create_user(
+            username="bob",
+            email="bob@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.alice_review = Review.objects.create(
+            game=self.game,
+            author=self.alice,
+            text="Great game",
+        )
+        self.bob_review = Review.objects.create(
+            game=self.game,
+            author=self.bob,
+            text="Also great",
+        )
+        Review.objects.create(
+            game=self.other_game,
+            author=self.alice,
+            text="Another game",
+        )
+
+    def _url(self, slug=None):
+        return reverse(
+            "game-reviews",
+            kwargs={"slug": slug or self.game.slug},
+        )
+
+    def test_reviews_are_public_and_scoped_to_game(self):
+        response = self.client.get(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 2)
+        self.assertEqual(
+            {item["author"]["username"] for item in response.data["results"]},
+            {"alice", "bob"},
+        )
+        self.assertNotIn(
+            "Another game",
+            {item["text"] for item in response.data["results"]},
+        )
+
+    def test_author_is_exposed_without_email(self):
+        response = self.client.get(self._url())
+        review = next(
+            item
+            for item in response.data["results"]
+            if item["author"]["username"] == "alice"
+        )
+
+        self.assertEqual(
+            review["author"],
+            {"id": self.alice.id, "username": "alice"},
+        )
+
+    def test_unknown_game_returns_404(self):
+        response = self.client.get(self._url(slug="no-such-game"))
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_reviews_are_ordered_newest_first(self):
+        Review.objects.filter(pk=self.alice_review.pk).update(
+            created_at=timezone.now() - timedelta(hours=1)
+        )
+        Review.objects.filter(pk=self.bob_review.pk).update(
+            created_at=timezone.now()
+        )
+
+        response = self.client.get(self._url())
+
+        self.assertEqual(
+            [item["text"] for item in response.data["results"]],
+            ["Also great", "Great game"],
+        )
+
+    def test_game_without_reviews_returns_empty_page(self):
+        game = Game.objects.create(
+            title="New Game",
+            release_year=2026,
+            developer=self.developer,
+        )
+
+        response = self.client.get(self._url(slug=game.slug))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 0)
+        self.assertEqual(response.data["results"], [])
+
+
 class SteamDataTests(APITestCase):
     def setUp(self):
         self.developer = Developer.objects.create(name="Valve")

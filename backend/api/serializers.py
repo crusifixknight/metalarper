@@ -6,7 +6,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 
 from . import services
-from .models import Developer, Game, Genre
+from .models import Developer, Game, Genre, Review
 
 User = get_user_model()
 
@@ -172,3 +172,27 @@ class GameSerializer(serializers.ModelSerializer):
         return GameBriefSerializer(
             games, many=True, context=self.context
         ).data
+
+
+class ReviewAuthorSerializer(serializers.ModelSerializer):
+    """Public author card: enough to render "who wrote this review"."""
+
+    class Meta:
+        model = User
+        fields = ("id", "username")
+        read_only_fields = fields
+
+
+class ReviewSerializer(serializers.ModelSerializer):
+    author = ReviewAuthorSerializer(read_only=True)
+
+    class Meta:
+        model = Review
+        fields = (
+            "id",
+            "author",
+            "text",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields
