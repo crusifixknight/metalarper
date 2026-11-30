@@ -5,10 +5,14 @@
  * pass it here. Nothing in this module runs in the browser.
  */
 
-import { API_URL, type Review } from "./api";
+import { API_URL, type Review, type ReviewReply } from "./api";
 
 export type ReviewInput = {
   rating: number;
+  text: string;
+};
+
+export type ReplyInput = {
   text: string;
 };
 
@@ -68,7 +72,7 @@ async function request<T>(
   method: "POST" | "PATCH" | "DELETE",
   path: string,
   access: string,
-  body?: ReviewInput,
+  body?: Record<string, unknown>,
 ): Promise<T> {
   let response: Response;
 
@@ -144,4 +148,37 @@ export function deleteReview(
   access: string,
 ): Promise<void> {
   return request<void>("DELETE", `/api/reviews/${reviewId}/`, access);
+}
+
+export function createReply(
+  reviewId: number,
+  access: string,
+  input: ReplyInput,
+): Promise<ReviewReply> {
+  return request<ReviewReply>(
+    "POST",
+    `/api/reviews/${reviewId}/replies/`,
+    access,
+    input,
+  );
+}
+
+export function updateReply(
+  replyId: number,
+  access: string,
+  input: ReplyInput,
+): Promise<ReviewReply> {
+  return request<ReviewReply>(
+    "PATCH",
+    `/api/replies/${replyId}/`,
+    access,
+    input,
+  );
+}
+
+export function deleteReply(
+  replyId: number,
+  access: string,
+): Promise<void> {
+  return request<void>("DELETE", `/api/replies/${replyId}/`, access);
 }

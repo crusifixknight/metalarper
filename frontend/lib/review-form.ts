@@ -16,6 +16,24 @@ export const EMPTY_REVIEW_FORM_STATE: ReviewFormState = {
   fieldErrors: {},
 };
 
+/** Replies are shorter than reviews; the backend enforces the same limit. */
+export const MAX_REPLY_LENGTH = 2000;
+
+export type ReplyFieldErrors = {
+  text?: string;
+  form?: string;
+};
+
+export type ReplyFormState = {
+  status: "idle" | "success" | "error";
+  fieldErrors: ReplyFieldErrors;
+};
+
+export const EMPTY_REPLY_FORM_STATE: ReplyFormState = {
+  status: "idle",
+  fieldErrors: {},
+};
+
 /** Result of a delete request, shown by the client card. */
 export type ReviewActionResult = {
   ok: boolean;

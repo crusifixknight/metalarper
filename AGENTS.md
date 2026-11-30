@@ -151,14 +151,15 @@ External HTTP is mocked in tests. There are no frontend tests.
 
 | File | Purpose |
 | --- | --- |
-| `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getGameReviews`, `getFacets`, filter parsing, sorting, pagination, `resolveCoverUrl`; includes `SteamData`/`GameBrief`/`Review`, the site aggregates `user_rating_avg`/`reviews_count`, and the related/recommended fields |
+| `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getGameReviews`, `getFacets`, filter parsing, sorting, pagination, `resolveCoverUrl`; includes `SteamData`/`GameBrief`/`Review`/`ReviewReply`, the site aggregates `user_rating_avg`/`reviews_count`, and the related/recommended fields |
 | `frontend/lib/auth-api.ts` | server-side client for `/api/auth/*`: `login`, `register`, `refreshSession`, `AuthApiError` with per-field errors |
 | `frontend/lib/auth-errors.ts` | maps API/DRF errors to Russian messages and builds `AuthFormState` for `useActionState` |
 | `frontend/lib/session.ts` | HttpOnly cookies `ml_access`/`ml_refresh`/`ml_user`: set, clear, read the current user, and replace an expired access token |
-| `frontend/lib/reviews-api.ts` | server-side client for `POST /api/games/<slug>/reviews/` and `PATCH`/`DELETE /api/reviews/<id>/`; `ReviewApiError` with per-field errors |
-| `frontend/lib/review-form.ts` | `ReviewFormState`/`ReviewFieldErrors` shared with the review actions, plus the Russian plural helper `formatReviewCount` |
+| `frontend/lib/reviews-api.ts` | server-side client for `POST /api/games/<slug>/reviews/`, `PATCH`/`DELETE /api/reviews/<id>/`, and replies (`POST /api/reviews/<id>/replies/`, `PATCH`/`DELETE /api/replies/<id>/`); `ReviewApiError` with per-field errors |
+| `frontend/lib/review-form.ts` | `ReviewFormState`/`ReviewFieldErrors` and `ReplyFormState`/`ReplyFieldErrors` shared with the review actions, the reply length limit, plus the Russian plural helper `formatReviewCount` |
+| `frontend/lib/review-format.ts` | shared date formatter for review and reply cards |
 | `frontend/app/actions/auth.ts` | Server Actions `loginAction`, `registerAction`, `logoutAction`; revalidate the root layout |
-| `frontend/app/actions/reviews.ts` | Server Actions `createReviewAction`, `updateReviewAction`, `deleteReviewAction`: validate the form, refresh an expired access token once, revalidate the game page |
+| `frontend/app/actions/reviews.ts` | Server Actions `createReviewAction`, `updateReviewAction`, `deleteReviewAction`, `createReplyAction`, `updateReplyAction`, `deleteReplyAction`: validate the form, refresh an expired access token once, revalidate the game page |
 | `frontend/proxy.ts` | Next 16 proxy: refreshes the access token before rendering and clears the session when the refresh token is rejected |
 | `frontend/app/layout.tsx` | root layout: header with the logo and `AuthStatus` inside `<Suspense>` |
 | `frontend/app/page.tsx` | static catalog shell: the «Каталог игр» heading + search box on the right; results, search, and sidebar stream inside separate `<Suspense>` boundaries |
@@ -173,7 +174,9 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/reviews/ReviewSection.tsx` | server section «Рецензии»: sign-in hint or the review form, the review list, and the summary |
 | `frontend/components/reviews/ReviewForm.tsx` | client create/edit form (`useActionState` + review Server Actions); the star rating is mandatory |
 | `frontend/components/reviews/StarInput.tsx` | client 1–5 star radio picker with keyboard support and a hidden `rating` field |
-| `frontend/components/reviews/ReviewCard.tsx` | one review (author, date, stars, text); the owner can edit or delete it |
+| `frontend/components/reviews/ReviewCard.tsx` | one review (author, date, stars, text, replies); the owner can edit or delete it, any signed-in user can reply |
+| `frontend/components/reviews/ReplyForm.tsx` | client create/edit reply form (`useActionState` + reply Server Actions) |
+| `frontend/components/reviews/ReplyItem.tsx` | one reply (author, date, text); the author can edit or delete it |
 | `frontend/components/reviews/ReviewSummary.tsx` | average rating and static 5→1 star count bars |
 | `frontend/components/CatalogSkeleton.tsx` | catalog skeleton with `CATALOG_PAGE_SIZE` cards |
 | `frontend/components/auth/AuthStatus.tsx` | server part of the header: reads the session cookie, renders the user and logout, or `AuthMenu` |
@@ -386,7 +389,8 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
 
 - Server Components by default. Client components are limited to `app/error.tsx`
   (needs `"use client"` for `reset`), the auth UI (`AuthMenu`, `LoginForm`,
-  `RegisterForm`), and the review UI (`ReviewForm`, `StarInput`, `ReviewCard`).
+  `RegisterForm`), and the review UI (`ReviewForm`, `StarInput`, `ReviewCard`,
+  `ReplyForm`, `ReplyItem`).
 - Fetch catalog data only through helpers from `lib/api.ts`; auth calls go
   through `lib/auth-api.ts`, review writes through `lib/reviews-api.ts`. When
   changing serializers, update the types in `lib/api.ts` too so the TS contract

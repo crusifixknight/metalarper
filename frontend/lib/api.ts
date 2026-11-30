@@ -77,15 +77,28 @@ export type Game = {
   recommended_games: GameBrief[];
 };
 
+/** Public author card used by reviews and replies. */
+export type ReviewAuthor = {
+  id: number;
+  username: string;
+};
+
+/** A reply to a review, oldest first inside a review. */
+export type ReviewReply = {
+  id: number;
+  author: ReviewAuthor;
+  text: string;
+  created_at: string;
+  updated_at: string;
+};
+
 /** A user review as returned by `/api/games/<slug>/reviews/`. */
 export type Review = {
   id: number;
-  author: {
-    id: number;
-    username: string;
-  };
+  author: ReviewAuthor;
   rating: number;
   text: string;
+  replies: ReviewReply[];
   created_at: string;
   updated_at: string;
 };

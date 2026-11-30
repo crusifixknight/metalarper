@@ -68,7 +68,7 @@ export default async function ReviewSection({ game }: { game: Game }) {
                   <ReviewCard
                     review={review}
                     slug={game.slug}
-                    isOwn={review.author.id === user?.id}
+                    currentUserId={user?.id ?? null}
                   />
                 </li>
               ))}

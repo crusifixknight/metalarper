@@ -4,16 +4,23 @@ import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 
 import { refreshSession } from "@/lib/auth-api";
-import type {
-  ReviewActionResult,
-  ReviewFieldErrors,
-  ReviewFormState,
+import {
+  MAX_REPLY_LENGTH,
+  type ReplyFieldErrors,
+  type ReplyFormState,
+  type ReviewActionResult,
+  type ReviewFieldErrors,
+  type ReviewFormState,
 } from "@/lib/review-form";
 import {
   ReviewApiError,
+  createReply,
   createReview,
+  deleteReply,
   deleteReview,
+  updateReply,
   updateReview,
+  type ReplyInput,
   type ReviewInput,
 } from "@/lib/reviews-api";
 import { ACCESS_COOKIE, REFRESH_COOKIE, setAccessCookie } from "@/lib/session";
@@ -45,6 +52,30 @@ function parseReviewForm(formData: FormData): ParsedReview {
   }
 
   return { ok: true, input: { rating, text } };
+}
+
+type ParsedReply =
+  | { ok: true; input: ReplyInput }
+  | { ok: false; fieldErrors: ReplyFieldErrors };
+
+/** Reply text is required and shorter than a review. */
+function parseReplyForm(formData: FormData): ParsedReply {
+  const text = String(formData.get("text") ?? "").trim();
+
+  if (!text) {
+    return { ok: false, fieldErrors: { text: "Напишите текст ответа." } };
+  }
+
+  if (text.length > MAX_REPLY_LENGTH) {
+    return {
+      ok: false,
+      fieldErrors: {
+        text: `Ответ не должен превышать ${MAX_REPLY_LENGTH} символов.`,
+      },
+    };
+  }
+
+  return { ok: true, input: { text } };
 }
 
 /**
@@ -114,6 +145,33 @@ function describeFailure(error: unknown): ReviewFieldErrors {
   return { form: "Не удалось сохранить рецензию. Попробуйте позже." };
 }
 
+function describeReplyFailure(
+  error: unknown,
+  notFoundMessage = "Ответ не найден. Возможно, его уже удалили.",
+): ReplyFieldErrors {
+  if (error instanceof ReviewApiError) {
+    if (error.status === 401) {
+      return { form: "Сессия истекла. Войдите снова." };
+    }
+
+    if (error.status === 0) {
+      return { form: error.message };
+    }
+
+    if (error.status === 404) {
+      return { form: notFoundMessage };
+    }
+
+    if (error.fieldErrors.text) {
+      return { text: error.fieldErrors.text };
+    }
+
+    return { form: error.message };
+  }
+
+  return { form: "Не удалось сохранить ответ. Попробуйте позже." };
+}
+
 export async function createReviewAction(
   slug: string,
   _previousState: ReviewFormState,
@@ -172,6 +230,80 @@ export async function deleteReviewAction(
     return {
       ok: false,
       error: fieldErrors.form ?? "Не удалось удалить рецензию.",
+    };
+  }
+
+  revalidatePath(`/games/${slug}`);
+  return { ok: true };
+}
+
+export async function createReplyAction(
+  reviewId: number,
+  slug: string,
+  _previousState: ReplyFormState,
+  formData: FormData,
+): Promise<ReplyFormState> {
+  const parsed = parseReplyForm(formData);
+
+  if (!parsed.ok) {
+    return { status: "error", fieldErrors: parsed.fieldErrors };
+  }
+
+  try {
+    await withAccessToken((access) =>
+      createReply(reviewId, access, parsed.input),
+    );
+  } catch (error) {
+    return {
+      status: "error",
+      fieldErrors: describeReplyFailure(
+        error,
+        "Рецензия не найдена. Обновите страницу.",
+      ),
+    };
+  }
+
+  revalidatePath(`/games/${slug}`);
+  return { status: "success", fieldErrors: {} };
+}
+
+export async function updateReplyAction(
+  replyId: number,
+  slug: string,
+  _previousState: ReplyFormState,
+  formData: FormData,
+): Promise<ReplyFormState> {
+  const parsed = parseReplyForm(formData);
+
+  if (!parsed.ok) {
+    return { status: "error", fieldErrors: parsed.fieldErrors };
+  }
+
+  try {
+    await withAccessToken((access) =>
+      updateReply(replyId, access, parsed.input),
+    );
+  } catch (error) {
+    return { status: "error", fieldErrors: describeReplyFailure(error) };
+  }
+
+  revalidatePath(`/games/${slug}`);
+  return { status: "success", fieldErrors: {} };
+}
+
+/** Deletes the current user's reply. The API rejects other users' replies. */
+export async function deleteReplyAction(
+  replyId: number,
+  slug: string,
+): Promise<ReviewActionResult> {
+  try {
+    await withAccessToken((access) => deleteReply(replyId, access));
+  } catch (error) {
+    const fieldErrors = describeReplyFailure(error);
+
+    return {
+      ok: false,
+      error: fieldErrors.form ?? "Не удалось удалить ответ.",
     };
   }
 
