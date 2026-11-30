@@ -146,11 +146,14 @@ External HTTP is mocked in tests. There are no frontend tests.
 
 | File | Purpose |
 | --- | --- |
-| `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getFacets`, filter parsing, sorting, pagination, `resolveCoverUrl`; includes `SteamData`/`GameBrief` and the related/recommended fields |
+| `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getGameReviews`, `getFacets`, filter parsing, sorting, pagination, `resolveCoverUrl`; includes `SteamData`/`GameBrief`/`Review` and the related/recommended fields |
 | `frontend/lib/auth-api.ts` | server-side client for `/api/auth/*`: `login`, `register`, `refreshSession`, `AuthApiError` with per-field errors |
 | `frontend/lib/auth-errors.ts` | maps API/DRF errors to Russian messages and builds `AuthFormState` for `useActionState` |
-| `frontend/lib/session.ts` | HttpOnly cookies `ml_access`/`ml_refresh`/`ml_user`: set, clear, and read the current user |
+| `frontend/lib/session.ts` | HttpOnly cookies `ml_access`/`ml_refresh`/`ml_user`: set, clear, read the current user, and replace an expired access token |
+| `frontend/lib/reviews-api.ts` | server-side client for `POST /api/games/<slug>/reviews/` and `PATCH`/`DELETE /api/reviews/<id>/`; `ReviewApiError` with per-field errors |
+| `frontend/lib/review-form.ts` | `ReviewFormState`/`ReviewFieldErrors` shared with the review actions, plus the Russian plural helper `formatReviewCount` |
 | `frontend/app/actions/auth.ts` | Server Actions `loginAction`, `registerAction`, `logoutAction`; revalidate the root layout |
+| `frontend/app/actions/reviews.ts` | Server Actions `createReviewAction`, `updateReviewAction`, `deleteReviewAction`: validate the form, refresh an expired access token once, revalidate the game page |
 | `frontend/proxy.ts` | Next 16 proxy: refreshes the access token before rendering and clears the session when the refresh token is rejected |
 | `frontend/app/layout.tsx` | root layout: header with the logo and `AuthStatus` inside `<Suspense>` |
 | `frontend/app/page.tsx` | static catalog shell: the «Каталог игр» heading + search box on the right; results, search, and sidebar stream inside separate `<Suspense>` boundaries |
@@ -162,12 +165,17 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/GameMeta.tsx` | compact game metadata: stars, last update, current players, Steam link |
 | `frontend/components/StarRating.tsx` | five-star fractional rating with an accessible label |
 | `frontend/components/GameMiniCard.tsx` | compact card for related and recommended games |
+| `frontend/components/reviews/ReviewSection.tsx` | server section «Рецензии»: sign-in hint or the review form, the review list, and the summary |
+| `frontend/components/reviews/ReviewForm.tsx` | client create/edit form (`useActionState` + review Server Actions); the star rating is mandatory |
+| `frontend/components/reviews/StarInput.tsx` | client 1–5 star radio picker with keyboard support and a hidden `rating` field |
+| `frontend/components/reviews/ReviewCard.tsx` | one review (author, date, stars, text); the owner can edit or delete it |
+| `frontend/components/reviews/ReviewSummary.tsx` | average rating and static 5→1 star count bars |
 | `frontend/components/CatalogSkeleton.tsx` | catalog skeleton with `CATALOG_PAGE_SIZE` cards |
 | `frontend/components/auth/AuthStatus.tsx` | server part of the header: reads the session cookie, renders the user and logout, or `AuthMenu` |
 | `frontend/components/auth/AuthMenu.tsx` | client popover with the «Войти» button that switches between login and registration |
 | `frontend/components/auth/LoginForm.tsx` | client login form (`useActionState` + `loginAction`) |
 | `frontend/components/auth/RegisterForm.tsx` | client registration form (`useActionState` + `registerAction`) |
-| `frontend/app/games/[slug]/page.tsx` | game detail page: cover with the age-rating badge, `GameMeta`, description, related and recommended sections; `ApiError(404)` → `notFound()` |
+| `frontend/app/games/[slug]/page.tsx` | game detail page: cover with the age-rating badge, `GameMeta`, description, related and recommended sections, and `ReviewSection`; `ApiError(404)` → `notFound()` |
 | `frontend/app/error.tsx` | client error boundary |
 | `frontend/app/not-found.tsx` | 404 page |
 | `frontend/next.config.ts` | `cacheComponents`, `partialPrefetching`, `images.remotePatterns` derived from `API_URL` |
@@ -337,11 +345,16 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
 ## Conventions
 
 - Server Components by default. Client components are limited to `app/error.tsx`
-  (needs `"use client"` for `reset`) and the auth UI: `AuthMenu`, `LoginForm`,
-  `RegisterForm`.
+  (needs `"use client"` for `reset`), the auth UI (`AuthMenu`, `LoginForm`,
+  `RegisterForm`), and the review UI (`ReviewForm`, `StarInput`, `ReviewCard`).
 - Fetch catalog data only through helpers from `lib/api.ts`; auth calls go
-  through `lib/auth-api.ts`. When changing serializers, update the types in
-  `lib/api.ts` too so the TS contract does not drift.
+  through `lib/auth-api.ts`, review writes through `lib/reviews-api.ts`. When
+  changing serializers, update the types in `lib/api.ts` too so the TS contract
+  does not drift.
+- Review writes run in Server Actions (`app/actions/reviews.ts`): the access
+  token stays in an HttpOnly cookie, so the browser cannot call the API with a
+  Bearer token itself. An expired access token is refreshed once via
+  `lib/auth-api.ts` and the new token is written with `setAccessCookie`.
 - The JWT session lives in HttpOnly cookies (`ml_access`, `ml_refresh`,
   `ml_user`): tokens never reach browser JavaScript or `localStorage`. Server
   Actions in `app/actions/auth.ts` set and clear them; `proxy.ts` refreshes the

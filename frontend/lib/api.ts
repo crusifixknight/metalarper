@@ -73,6 +73,19 @@ export type Game = {
   recommended_games: GameBrief[];
 };
 
+/** A user review as returned by `/api/games/<slug>/reviews/`. */
+export type Review = {
+  id: number;
+  author: {
+    id: number;
+    username: string;
+  };
+  rating: number;
+  text: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export type Paginated<T> = {
   count: number;
   next: string | null;
@@ -246,6 +259,20 @@ export function getGames(
 
 export function getGame(slug: string): Promise<Game> {
   return request<Game>(`/api/games/${encodeURIComponent(slug)}/`);
+}
+
+/**
+ * All reviews of one game, newest first.
+ *
+ * The endpoint is paginated, so every page is collected: the review list and
+ * the per-star summary both need the complete set.
+ */
+export function getGameReviews(slug: string): Promise<Review[]> {
+  return collectPages(
+    request<Paginated<Review>>(
+      `/api/games/${encodeURIComponent(slug)}/reviews/`,
+    ),
+  );
 }
 
 type GamesCacheEntry = { games: Game[]; expiresAt: number };

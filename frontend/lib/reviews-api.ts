@@ -1,0 +1,147 @@
+/**
+ * Server-side client for the review endpoints.
+ *
+ * The access token lives in an HttpOnly cookie: Server Actions read it and
+ * pass it here. Nothing in this module runs in the browser.
+ */
+
+import { API_URL, type Review } from "./api";
+
+export type ReviewInput = {
+  rating: number;
+  text: string;
+};
+
+/** Field errors in the shape DRF returns them: `{ field: ["message"] }`. */
+type FieldErrors = Record<string, string>;
+
+export class ReviewApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly fieldErrors: FieldErrors = {},
+  ) {
+    super(message);
+    this.name = "ReviewApiError";
+  }
+}
+
+function readDetail(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== "object") {
+    return undefined;
+  }
+
+  const detail = (payload as Record<string, unknown>).detail;
+  return typeof detail === "string" ? detail : undefined;
+}
+
+function readFieldErrors(payload: unknown): FieldErrors {
+  if (!payload || typeof payload !== "object") {
+    return {};
+  }
+
+  const errors: FieldErrors = {};
+
+  for (const [field, value] of Object.entries(
+    payload as Record<string, unknown>,
+  )) {
+    if (field === "detail" || field === "code") {
+      continue;
+    }
+
+    if (Array.isArray(value)) {
+      const messages = value.filter(
+        (item): item is string => typeof item === "string",
+      );
+      if (messages.length > 0) {
+        errors[field] = messages.join(" ");
+      }
+    } else if (typeof value === "string" && value) {
+      errors[field] = value;
+    }
+  }
+
+  return errors;
+}
+
+async function request<T>(
+  method: "POST" | "PATCH" | "DELETE",
+  path: string,
+  access: string,
+  body?: ReviewInput,
+): Promise<T> {
+  let response: Response;
+
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      method,
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${access}`,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: "no-store",
+    });
+  } catch {
+    throw new ReviewApiError(
+      0,
+      `Не удалось подключиться к API по адресу ${API_URL}.`,
+    );
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  let payload: unknown = null;
+
+  try {
+    payload = await response.json();
+  } catch {
+    // The API may return an empty or non-JSON body on some errors.
+  }
+
+  if (!response.ok) {
+    throw new ReviewApiError(
+      response.status,
+      readDetail(payload) ?? `API вернул ошибку ${response.status}.`,
+      readFieldErrors(payload),
+    );
+  }
+
+  return payload as T;
+}
+
+export function createReview(
+  slug: string,
+  access: string,
+  input: ReviewInput,
+): Promise<Review> {
+  return request<Review>(
+    "POST",
+    `/api/games/${encodeURIComponent(slug)}/reviews/`,
+    access,
+    input,
+  );
+}
+
+export function updateReview(
+  reviewId: number,
+  access: string,
+  input: ReviewInput,
+): Promise<Review> {
+  return request<Review>(
+    "PATCH",
+    `/api/reviews/${reviewId}/`,
+    access,
+    input,
+  );
+}
+
+export function deleteReview(
+  reviewId: number,
+  access: string,
+): Promise<void> {
+  return request<void>("DELETE", `/api/reviews/${reviewId}/`, access);
+}
