@@ -109,7 +109,7 @@ cd frontend; npm run lint
 cd frontend; npm run build
 ```
 
-Automated tests exist only on the backend (`backend/api/tests.py`, 64 tests):
+Automated tests exist only on the backend (`backend/api/tests.py`, 74 tests):
 the list is public and paginated, detail by slug, `age_rating` is returned,
 unique slug generation; filters by genre/developer/year range/search, including
 `400` on an unknown slug or non-numeric year, and the `/api/genres/`,
@@ -117,9 +117,11 @@ unique slug generation; filters by genre/developer/year range/search, including
 duplicates, password rules, login errors, issued and refreshed JWTs); reviews
 (public per-game list scoped to the game, author exposed without email, newest
 first, `404` for an unknown slug; authenticated create, duplicate rejection,
-author-only update/delete, `401` for anonymous writes); Steam snapshot caching
-with the TTL/stale flag, star calculation, and the `refresh_steam` command;
-`related_games` and genre-based `recommended_games`.
+author-only update/delete, `401` for anonymous writes; required 0–5 rating,
+boundary and out-of-range checks, rating updates; game aggregates in list and
+detail, `null`/`0` without reviews, recalculation after edits); Steam snapshot
+caching with the TTL/stale flag, star calculation, and the `refresh_steam`
+command; `related_games` and genre-based `recommended_games`.
 External HTTP is mocked in tests. There are no frontend tests.
 
 ## Code map
@@ -227,7 +229,12 @@ GET /api/games/?genres=rpg&genres=action&developer=fromsoftware
 
 `Game`: `id, title, slug, release_year, developer {id,name,slug},
 genres [{id,name,slug}], description, age_rating, cover (absolute or relative
-URL), steam, related_games, recommended_games`.
+URL), user_rating_avg, reviews_count, steam, related_games,
+recommended_games`.
+`user_rating_avg` is the site's own average review rating rounded to one
+decimal (`null` without reviews); `reviews_count` is the number of reviews.
+Both are computed from `Review` on every request (subqueries, no N+1) and are
+separate from Steam's `steam.rating_stars`.
 `Genre` and `Developer`: `id, name, slug`.
 `GameBrief` (inside `related_games` / `recommended_games`):
 `id, title, slug, release_year, cover`.
@@ -249,7 +256,7 @@ steam: {
   genres first, then by title; the game itself is excluded.
 - Both are present in the list and in the detail response; the list computes
   them for the current page only.
-- `Review`: `id, author {id, username}, text, created_at, updated_at`.
+- `Review`: `id, author {id, username}, rating, text, created_at, updated_at`.
   `GET /api/games/<slug>/reviews/` is public and paginated (12 per page,
   newest first); an unknown slug → `404`. The author is exposed without email.
   One review per user per game (`UniqueConstraint` on `game` + `author`).
@@ -258,6 +265,8 @@ steam: {
   the same game → `400`. `PATCH`/`DELETE /api/reviews/<id>/` are author-only;
   another user's review is invisible (`404`, not `403`). `text` is optional,
   up to 5000 characters.
+- `rating` is a required integer from 0 to 5 on create (0 is valid); values
+  outside the range → `400`. On PATCH it may be omitted (partial update).
 
 - Pagination — DRF `PageNumberPagination`, `PAGE_SIZE = 12`; the first-page link
   does not contain `?page=1`.
@@ -308,8 +317,11 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   `last_updated`, `refreshed_at` (`auto_now`). Filled only by the background
   refresh or the `refresh_steam` command; read-only in the admin.
 - `Review`: FK `game` (`related_name="reviews"`, `CASCADE`), FK `author`
-  (user, `related_name="reviews"`, `CASCADE`), `text` (optional, max 5000),
+  (user, `related_name="reviews"`, `CASCADE`), `rating`
+  (`PositiveSmallIntegerField`, 0–5, default `0`), `text` (optional, max 5000),
   `created_at`, `updated_at`; ordered newest first; unique per game + author.
+- Game review aggregates (`user_rating_avg`, `reviews_count`) are computed on
+  read, not stored; they are shown in both the game list and the detail page.
 - `age_rating` is maintained manually: Steam does not expose ESRB/PEGI in the
   used endpoints.
 - Ordering: games by `title`, developers and genres by `name`.
@@ -319,7 +331,7 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   URLs stay stable.
 - Migrations: `backend/api/migrations/` (0001 — games/developers, 0002 — genres,
   0003 — `age_rating`, `steam_appid`, `related_games`, `SteamSnapshot`,
-  0004 — `Review`).
+  0004 — `Review`, 0005 — `Review.rating`).
   After changing models: `manage.py makemigrations api && manage.py migrate`.
 
 ## Conventions

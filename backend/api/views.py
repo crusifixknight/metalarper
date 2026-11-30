@@ -1,4 +1,5 @@
 from django.db import IntegrityError, transaction
+from django.db.models import Avg, Count, OuterRef, Subquery
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import generics, status, viewsets
@@ -37,9 +38,27 @@ class GameViewSet(viewsets.ReadOnlyModelViewSet):
     filterset_class = GameFilter
 
     def get_queryset(self):
+        average_rating = (
+            Review.objects.filter(game=OuterRef("pk"))
+            .order_by()
+            .values("game")
+            .annotate(value=Avg("rating"))
+            .values("value")[:1]
+        )
+        reviews_total = (
+            Review.objects.filter(game=OuterRef("pk"))
+            .order_by()
+            .values("game")
+            .annotate(value=Count("pk"))
+            .values("value")[:1]
+        )
         return (
             Game.objects.select_related("developer", "steam_snapshot")
             .prefetch_related("genres", "related_games")
+            .annotate(
+                user_rating_avg=Subquery(average_rating),
+                reviews_count=Subquery(reviews_total),
+            )
             .distinct()
         )
 

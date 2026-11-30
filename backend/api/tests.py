@@ -555,7 +555,7 @@ class ReviewWriteTests(APITestCase):
         self._auth(self.bob)
 
         response = self.client.post(
-            self._list_url(), {"text": "Solid game"}, format="json"
+            self._list_url(), {"text": "Solid game", "rating": 4}, format="json"
         )
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
@@ -565,6 +565,7 @@ class ReviewWriteTests(APITestCase):
         )
         review = Review.objects.get(author=self.bob, game=self.game)
         self.assertEqual(review.text, "Solid game")
+        self.assertEqual(review.rating, 4)
 
     def test_author_and_game_cannot_be_spoofed(self):
         self._auth(self.bob)
@@ -573,6 +574,7 @@ class ReviewWriteTests(APITestCase):
             self._list_url(),
             {
                 "text": "Nice",
+                "rating": 4,
                 "author": self.alice.id,
                 "game": self.other_game.id,
             },
@@ -587,7 +589,9 @@ class ReviewWriteTests(APITestCase):
     def test_empty_text_is_allowed(self):
         self._auth(self.bob)
 
-        response = self.client.post(self._list_url(), {}, format="json")
+        response = self.client.post(
+            self._list_url(), {"rating": 3}, format="json"
+        )
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data["text"], "")
@@ -596,7 +600,7 @@ class ReviewWriteTests(APITestCase):
         self._auth(self.alice)
 
         response = self.client.post(
-            self._list_url(), {"text": "Second try"}, format="json"
+            self._list_url(), {"text": "Second try", "rating": 2}, format="json"
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -609,7 +613,7 @@ class ReviewWriteTests(APITestCase):
         self._auth(self.bob)
 
         response = self.client.post(
-            self._list_url(), {"text": "x" * 5001}, format="json"
+            self._list_url(), {"text": "x" * 5001, "rating": 3}, format="json"
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -619,7 +623,9 @@ class ReviewWriteTests(APITestCase):
         self._auth(self.bob)
 
         response = self.client.post(
-            self._list_url(slug="no-such-game"), {"text": "Nice"}, format="json"
+            self._list_url(slug="no-such-game"),
+            {"text": "Nice", "rating": 3},
+            format="json",
         )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
@@ -669,6 +675,175 @@ class ReviewWriteTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
         self.assertTrue(Review.objects.filter(pk=self.review.pk).exists())
+
+
+class ReviewRatingTests(APITestCase):
+    def setUp(self):
+        self.developer = Developer.objects.create(name="CD Projekt Red")
+        self.game = Game.objects.create(
+            title="The Witcher 3",
+            release_year=2015,
+            developer=self.developer,
+        )
+        self.empty_game = Game.objects.create(
+            title="Cyberpunk 2077",
+            release_year=2020,
+            developer=self.developer,
+        )
+        self.alice = User.objects.create_user(
+            username="alice",
+            email="alice@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.bob = User.objects.create_user(
+            username="bob",
+            email="bob@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.alice_review = Review.objects.create(
+            game=self.game,
+            author=self.alice,
+            text="Great",
+            rating=5,
+        )
+        self.bob_review = Review.objects.create(
+            game=self.game,
+            author=self.bob,
+            text="Good",
+            rating=4,
+        )
+
+    def _auth(self, user):
+        token = AccessToken.for_user(user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+    def _list_url(self, slug=None):
+        return reverse(
+            "game-reviews",
+            kwargs={"slug": slug or self.game.slug},
+        )
+
+    def _detail_url(self, review):
+        return reverse("review-detail", kwargs={"pk": review.pk})
+
+    def _game_url(self, game=None):
+        return reverse(
+            "game-detail",
+            kwargs={"slug": (game or self.game).slug},
+        )
+
+    def test_rating_is_required_on_create(self):
+        self._auth(self.bob)
+
+        response = self.client.post(
+            self._list_url(slug=self.empty_game.slug),
+            {"text": "No stars"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("rating", response.data)
+        self.assertFalse(Review.objects.filter(game=self.empty_game).exists())
+
+    def test_rating_zero_is_allowed(self):
+        self._auth(self.bob)
+
+        response = self.client.post(
+            self._list_url(slug=self.empty_game.slug),
+            {"rating": 0},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["rating"], 0)
+
+    def test_rating_five_is_allowed(self):
+        self._auth(self.bob)
+
+        response = self.client.post(
+            self._list_url(slug=self.empty_game.slug),
+            {"rating": 5},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["rating"], 5)
+
+    def test_rating_above_five_returns_400(self):
+        self._auth(self.bob)
+
+        response = self.client.post(
+            self._list_url(slug=self.empty_game.slug),
+            {"rating": 6},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("rating", response.data)
+
+    def test_negative_rating_returns_400(self):
+        self._auth(self.bob)
+
+        response = self.client.post(
+            self._list_url(slug=self.empty_game.slug),
+            {"rating": -1},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("rating", response.data)
+
+    def test_author_can_update_rating(self):
+        self._auth(self.alice)
+
+        response = self.client.patch(
+            self._detail_url(self.alice_review),
+            {"rating": 2},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.alice_review.refresh_from_db()
+        self.assertEqual(self.alice_review.rating, 2)
+
+    def test_detail_returns_review_aggregates(self):
+        response = self.client.get(self._game_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["user_rating_avg"], 4.5)
+        self.assertEqual(response.data["reviews_count"], 2)
+
+    def test_list_returns_review_aggregates(self):
+        response = self.client.get(reverse("game-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        game = next(
+            item
+            for item in response.data["results"]
+            if item["slug"] == self.game.slug
+        )
+        self.assertEqual(game["user_rating_avg"], 4.5)
+        self.assertEqual(game["reviews_count"], 2)
+
+    def test_game_without_reviews_has_null_average_and_zero_count(self):
+        response = self.client.get(self._game_url(self.empty_game))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data["user_rating_avg"])
+        self.assertEqual(response.data["reviews_count"], 0)
+
+    def test_aggregates_follow_rating_updates(self):
+        self._auth(self.alice)
+        self.client.patch(
+            self._detail_url(self.alice_review),
+            {"rating": 3},
+            format="json",
+        )
+
+        response = self.client.get(self._game_url())
+
+        self.assertEqual(response.data["user_rating_avg"], 3.5)
+        self.assertEqual(response.data["reviews_count"], 2)
 
 
 class SteamDataTests(APITestCase):

@@ -43,8 +43,8 @@ class GameAdmin(admin.ModelAdmin):
 
 @admin.register(Review)
 class ReviewAdmin(admin.ModelAdmin):
-    list_display = ("game", "author", "created_at")
-    list_filter = ("created_at",)
+    list_display = ("game", "author", "rating", "created_at")
+    list_filter = ("rating", "created_at")
     search_fields = ("game__title", "author__username", "text")
     list_select_related = ("game", "author")
 

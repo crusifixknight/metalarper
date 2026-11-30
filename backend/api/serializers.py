@@ -115,6 +115,8 @@ class GameSerializer(serializers.ModelSerializer):
     steam = serializers.SerializerMethodField()
     related_games = serializers.SerializerMethodField()
     recommended_games = serializers.SerializerMethodField()
+    user_rating_avg = serializers.SerializerMethodField()
+    reviews_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Game
@@ -128,6 +130,8 @@ class GameSerializer(serializers.ModelSerializer):
             "description",
             "age_rating",
             "cover",
+            "user_rating_avg",
+            "reviews_count",
             "steam",
             "related_games",
             "recommended_games",
@@ -173,6 +177,13 @@ class GameSerializer(serializers.ModelSerializer):
             games, many=True, context=self.context
         ).data
 
+    def get_user_rating_avg(self, obj: Game):
+        average = getattr(obj, "user_rating_avg", None)
+        return round(float(average), 1) if average is not None else None
+
+    def get_reviews_count(self, obj: Game):
+        return getattr(obj, "reviews_count", None) or 0
+
 
 class ReviewAuthorSerializer(serializers.ModelSerializer):
     """Public author card: enough to render "who wrote this review"."""
@@ -185,12 +196,14 @@ class ReviewAuthorSerializer(serializers.ModelSerializer):
 
 class ReviewSerializer(serializers.ModelSerializer):
     author = ReviewAuthorSerializer(read_only=True)
+    rating = serializers.IntegerField(min_value=0, max_value=5)
 
     class Meta:
         model = Review
         fields = (
             "id",
             "author",
+            "rating",
             "text",
             "created_at",
             "updated_at",
