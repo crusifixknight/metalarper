@@ -146,7 +146,7 @@ External HTTP is mocked in tests. There are no frontend tests.
 
 | File | Purpose |
 | --- | --- |
-| `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getGameReviews`, `getFacets`, filter parsing, sorting, pagination, `resolveCoverUrl`; includes `SteamData`/`GameBrief`/`Review` and the related/recommended fields |
+| `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getGameReviews`, `getFacets`, filter parsing, sorting, pagination, `resolveCoverUrl`; includes `SteamData`/`GameBrief`/`Review`, the site aggregates `user_rating_avg`/`reviews_count`, and the related/recommended fields |
 | `frontend/lib/auth-api.ts` | server-side client for `/api/auth/*`: `login`, `register`, `refreshSession`, `AuthApiError` with per-field errors |
 | `frontend/lib/auth-errors.ts` | maps API/DRF errors to Russian messages and builds `AuthFormState` for `useActionState` |
 | `frontend/lib/session.ts` | HttpOnly cookies `ml_access`/`ml_refresh`/`ml_user`: set, clear, read the current user, and replace an expired access token |
@@ -162,7 +162,7 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/CatalogSearch.tsx` | search box in the header: input and magnifier button are bound to the filter form (`form={FILTER_FORM_ID}`), plus a skeleton |
 | `frontend/components/CatalogResults.tsx` | filtered request, sorting, pagination, "empty" / "no such page" / "invalid filter" / "API unavailable" states |
 | `frontend/components/GameCard.tsx` | catalog grid card (`next/image`, age-rating badge, title, genres, year, developer) |
-| `frontend/components/GameMeta.tsx` | compact game metadata: stars, last update, current players, Steam link |
+| `frontend/components/GameMeta.tsx` | compact game metadata: site review rating linked to `#reviews`, last update, current players, Steam link |
 | `frontend/components/StarRating.tsx` | five-star fractional rating with an accessible label |
 | `frontend/components/GameMiniCard.tsx` | compact card for related and recommended games |
 | `frontend/components/reviews/ReviewSection.tsx` | server section «Рецензии»: sign-in hint or the review form, the review list, and the summary |

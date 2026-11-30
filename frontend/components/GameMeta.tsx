@@ -23,18 +23,32 @@ function formatNumber(value: number): string {
  * Compact metadata shown to the right of the game title.
  *
  * Items are added as data becomes available; games without Steam data simply
- * show fewer items instead of empty placeholders.
+ * show fewer items instead of empty placeholders. The rating always comes from
+ * the site's own reviews and links to the review section.
  */
 export default function GameMeta({ game }: { game: Game }) {
-  const rating = game.steam?.rating_stars;
+  const rating = game.user_rating_avg;
   const lastUpdated = game.steam?.last_updated;
   const players = game.steam?.current_players;
   const storeUrl = game.steam?.store_url;
 
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-gray-600 dark:text-gray-400">
-      {typeof rating === "number" && (
-        <StarRating rating={rating} votes={game.steam?.rating_votes} />
+      {typeof rating === "number" ? (
+        <a
+          href="#reviews"
+          title="Смотреть рецензии"
+          className="rounded hover:opacity-80 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        >
+          <StarRating rating={rating} votes={game.reviews_count} />
+        </a>
+      ) : (
+        <a
+          href="#reviews"
+          className="font-medium text-blue-600 hover:underline dark:text-blue-400"
+        >
+          Нет рецензий
+        </a>
       )}
 
       {lastUpdated && (

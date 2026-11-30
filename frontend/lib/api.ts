@@ -68,6 +68,10 @@ export type Game = {
   description: string;
   age_rating: string;
   cover: string | null;
+  /** Site average review rating rounded to one decimal; `null` without reviews. */
+  user_rating_avg: number | null;
+  /** Number of site reviews. */
+  reviews_count: number;
   steam: SteamData | null;
   related_games: GameBrief[];
   recommended_games: GameBrief[];
