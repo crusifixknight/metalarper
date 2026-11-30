@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Developer, Game, Genre, Review, SteamSnapshot
+from .models import Developer, Game, Genre, Review, ReviewReply, SteamSnapshot
 
 
 @admin.register(Developer)
@@ -47,6 +47,32 @@ class ReviewAdmin(admin.ModelAdmin):
     list_filter = ("rating", "created_at")
     search_fields = ("game__title", "author__username", "text")
     list_select_related = ("game", "author")
+
+
+@admin.register(ReviewReply)
+class ReviewReplyAdmin(admin.ModelAdmin):
+    """Replies are written by users; the admin is for inspection only."""
+
+    list_display = ("review", "author", "created_at")
+    list_filter = ("created_at",)
+    search_fields = ("review__game__title", "author__username", "text")
+    list_select_related = ("review", "author")
+    readonly_fields = (
+        "review",
+        "author",
+        "text",
+        "created_at",
+        "updated_at",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(SteamSnapshot)

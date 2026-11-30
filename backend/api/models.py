@@ -156,6 +156,39 @@ class Review(models.Model):
         return f"{self.author} — {self.game}"
 
 
+class ReviewReply(models.Model):
+    """Reply to a review.
+
+    Any authenticated user may reply, including the review's author. A user
+    can leave several replies under the same review, so there is no unique
+    constraint here.
+    """
+
+    review = models.ForeignKey(
+        Review,
+        verbose_name="отзыв",
+        related_name="replies",
+        on_delete=models.CASCADE,
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="автор",
+        related_name="review_replies",
+        on_delete=models.CASCADE,
+    )
+    text = models.TextField("текст", max_length=2000)
+    created_at = models.DateTimeField("создан", auto_now_add=True)
+    updated_at = models.DateTimeField("обновлён", auto_now=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        verbose_name = "ответ на отзыв"
+        verbose_name_plural = "ответы на отзывы"
+
+    def __str__(self):
+        return f"{self.author} — ответ на {self.review_id}"
+
+
 class SteamSnapshot(models.Model):
     """Cache of external Steam data for a game card.
 

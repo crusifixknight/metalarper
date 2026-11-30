@@ -6,7 +6,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 
 from . import services
-from .models import Developer, Game, Genre, Review
+from .models import Developer, Game, Genre, Review, ReviewReply
 
 User = get_user_model()
 
@@ -194,9 +194,27 @@ class ReviewAuthorSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class ReplySerializer(serializers.ModelSerializer):
+    """Reply to a review; the author comes from the session."""
+
+    author = ReviewAuthorSerializer(read_only=True)
+
+    class Meta:
+        model = ReviewReply
+        fields = (
+            "id",
+            "author",
+            "text",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = ("id", "author", "created_at", "updated_at")
+
+
 class ReviewSerializer(serializers.ModelSerializer):
     author = ReviewAuthorSerializer(read_only=True)
     rating = serializers.IntegerField(min_value=0, max_value=5)
+    replies = ReplySerializer(many=True, read_only=True)
 
     class Meta:
         model = Review
@@ -205,6 +223,7 @@ class ReviewSerializer(serializers.ModelSerializer):
             "author",
             "rating",
             "text",
+            "replies",
             "created_at",
             "updated_at",
         )

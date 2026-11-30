@@ -11,13 +11,14 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from . import services
 from .filters import GameFilter
-from .models import Developer, Game, Genre, Review
+from .models import Developer, Game, Genre, Review, ReviewReply
 from .serializers import (
     DeveloperSerializer,
     GameSerializer,
     GenreSerializer,
     LoginSerializer,
     RegisterSerializer,
+    ReplySerializer,
     ReviewSerializer,
     UserSerializer,
 )
@@ -131,7 +132,11 @@ class GameReviewListCreateView(generics.ListCreateAPIView):
         return self._game
 
     def get_queryset(self):
-        return Review.objects.filter(game=self.get_game()).select_related("author")
+        return (
+            Review.objects.filter(game=self.get_game())
+            .select_related("author")
+            .prefetch_related("replies__author")
+        )
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -168,6 +173,40 @@ class ReviewDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def get_queryset(self):
         return Review.objects.filter(
+            author=self.request.user,
+        ).select_related("author")
+
+
+class ReviewReplyCreateView(generics.CreateAPIView):
+    """Post a reply to a review.
+
+    Any authenticated user may reply, including the review's author. The
+    author comes from the session, the review from the URL.
+    """
+
+    serializer_class = ReplySerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_review(self):
+        if not hasattr(self, "_review"):
+            self._review = get_object_or_404(
+                Review, pk=self.kwargs["review_id"]
+            )
+        return self._review
+
+    def perform_create(self, serializer):
+        serializer.save(review=self.get_review(), author=self.request.user)
+
+
+class ReplyDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """Edit or delete your own reply; other users' replies are invisible."""
+
+    serializer_class = ReplySerializer
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        return ReviewReply.objects.filter(
             author=self.request.user,
         ).select_related("author")
 

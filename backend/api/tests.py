@@ -12,7 +12,7 @@ from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from . import services, steam
-from .models import Developer, Game, Genre, Review, SteamSnapshot
+from .models import Developer, Game, Genre, Review, ReviewReply, SteamSnapshot
 
 User = get_user_model()
 
@@ -844,6 +844,264 @@ class ReviewRatingTests(APITestCase):
 
         self.assertEqual(response.data["user_rating_avg"], 3.5)
         self.assertEqual(response.data["reviews_count"], 2)
+
+
+class ReplyTests(APITestCase):
+    def setUp(self):
+        self.developer = Developer.objects.create(name="CD Projekt Red")
+        self.game = Game.objects.create(
+            title="The Witcher 3",
+            release_year=2015,
+            developer=self.developer,
+        )
+        self.alice = User.objects.create_user(
+            username="alice",
+            email="alice@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.bob = User.objects.create_user(
+            username="bob",
+            email="bob@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.carol = User.objects.create_user(
+            username="carol",
+            email="carol@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.alice_review = Review.objects.create(
+            game=self.game,
+            author=self.alice,
+            rating=5,
+            text="Great game",
+        )
+        self.bob_review = Review.objects.create(
+            game=self.game,
+            author=self.bob,
+            rating=4,
+            text="Also great",
+        )
+
+    def _list_url(self, slug=None):
+        return reverse(
+            "game-reviews",
+            kwargs={"slug": slug or self.game.slug},
+        )
+
+    def _create_url(self, review=None):
+        return reverse(
+            "review-replies",
+            kwargs={"review_id": (review or self.alice_review).pk},
+        )
+
+    def _detail_url(self, reply):
+        return reverse("reply-detail", kwargs={"pk": reply.pk})
+
+    def _auth(self, user):
+        self.client.force_authenticate(user=user)
+
+    def test_replies_are_nested_in_review_list(self):
+        ReviewReply.objects.create(
+            review=self.alice_review,
+            author=self.bob,
+            text="First reply",
+        )
+        ReviewReply.objects.create(
+            review=self.alice_review,
+            author=self.carol,
+            text="Second reply",
+        )
+
+        response = self.client.get(self._list_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        review = next(
+            item
+            for item in response.data["results"]
+            if item["id"] == self.alice_review.pk
+        )
+        self.assertEqual(
+            [reply["text"] for reply in review["replies"]],
+            ["First reply", "Second reply"],
+        )
+        self.assertEqual(
+            review["replies"][0]["author"],
+            {"id": self.bob.id, "username": "bob"},
+        )
+
+    def test_reviews_without_replies_return_empty_list(self):
+        response = self.client.get(self._list_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(
+            all(item["replies"] == [] for item in response.data["results"])
+        )
+
+    def test_authenticated_user_can_reply(self):
+        self._auth(self.bob)
+
+        response = self.client.post(
+            self._create_url(),
+            {"text": "I agree"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["text"], "I agree")
+        self.assertEqual(
+            response.data["author"],
+            {"id": self.bob.id, "username": "bob"},
+        )
+        self.assertTrue(
+            ReviewReply.objects.filter(
+                review=self.alice_review,
+                author=self.bob,
+                text="I agree",
+            ).exists()
+        )
+
+    def test_author_is_taken_from_session_not_payload(self):
+        self._auth(self.bob)
+
+        response = self.client.post(
+            self._create_url(),
+            {"text": "I agree", "author": self.carol.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["author"]["id"], self.bob.id)
+
+    def test_anonymous_cannot_reply(self):
+        response = self.client.post(
+            self._create_url(),
+            {"text": "I agree"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(ReviewReply.objects.count(), 0)
+
+    def test_review_author_can_reply_to_own_review(self):
+        self._auth(self.alice)
+
+        response = self.client.post(
+            self._create_url(),
+            {"text": "Thanks!"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["author"]["id"], self.alice.id)
+
+    def test_user_can_leave_multiple_replies(self):
+        self._auth(self.bob)
+
+        first = self.client.post(
+            self._create_url(),
+            {"text": "First"},
+            format="json",
+        )
+        second = self.client.post(
+            self._create_url(),
+            {"text": "Second"},
+            format="json",
+        )
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            ReviewReply.objects.filter(author=self.bob).count(),
+            2,
+        )
+
+    def test_unknown_review_returns_404(self):
+        self._auth(self.bob)
+
+        response = self.client.post(
+            reverse("review-replies", kwargs={"review_id": 999999}),
+            {"text": "I agree"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_text_is_required(self):
+        self._auth(self.bob)
+
+        empty = self.client.post(
+            self._create_url(),
+            {"text": "   "},
+            format="json",
+        )
+        missing = self.client.post(self._create_url(), {}, format="json")
+
+        self.assertEqual(empty.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("text", empty.data)
+        self.assertIn("text", missing.data)
+
+    def test_text_is_limited_to_2000_characters(self):
+        self._auth(self.bob)
+
+        response = self.client.post(
+            self._create_url(),
+            {"text": "a" * 2001},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("text", response.data)
+
+    def test_author_can_edit_reply(self):
+        reply = ReviewReply.objects.create(
+            review=self.alice_review,
+            author=self.bob,
+            text="Old text",
+        )
+        self._auth(self.bob)
+
+        response = self.client.patch(
+            self._detail_url(reply),
+            {"text": "New text"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        reply.refresh_from_db()
+        self.assertEqual(reply.text, "New text")
+
+    def test_other_user_cannot_edit_or_delete_reply(self):
+        reply = ReviewReply.objects.create(
+            review=self.alice_review,
+            author=self.bob,
+            text="Bob's reply",
+        )
+        self._auth(self.carol)
+
+        patch = self.client.patch(
+            self._detail_url(reply),
+            {"text": "Hijacked"},
+            format="json",
+        )
+        delete = self.client.delete(self._detail_url(reply))
+
+        self.assertEqual(patch.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(delete.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertTrue(ReviewReply.objects.filter(pk=reply.pk).exists())
+
+    def test_author_can_delete_reply(self):
+        reply = ReviewReply.objects.create(
+            review=self.alice_review,
+            author=self.bob,
+            text="Bob's reply",
+        )
+        self._auth(self.bob)
+
+        response = self.client.delete(self._detail_url(reply))
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(ReviewReply.objects.filter(pk=reply.pk).exists())
 
 
 class SteamDataTests(APITestCase):

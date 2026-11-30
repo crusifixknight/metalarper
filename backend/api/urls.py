@@ -9,7 +9,9 @@ from .views import (
     GenreViewSet,
     LoginView,
     RegisterView,
+    ReplyDetailView,
     ReviewDetailView,
+    ReviewReplyCreateView,
 )
 
 router = DefaultRouter()
@@ -27,6 +29,16 @@ urlpatterns = router.urls + [
         "reviews/<int:pk>/",
         ReviewDetailView.as_view(),
         name="review-detail",
+    ),
+    path(
+        "reviews/<int:review_id>/replies/",
+        ReviewReplyCreateView.as_view(),
+        name="review-replies",
+    ),
+    path(
+        "replies/<int:pk>/",
+        ReplyDetailView.as_view(),
+        name="reply-detail",
     ),
     path("auth/register/", RegisterView.as_view(), name="auth-register"),
     path("auth/login/", LoginView.as_view(), name="auth-login"),
