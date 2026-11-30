@@ -12,12 +12,16 @@ from .views import (
     ReplyDetailView,
     ReviewDetailView,
     ReviewReplyCreateView,
+    ReviewStampCreateView,
+    ReviewStampDeleteView,
+    StampViewSet,
 )
 
 router = DefaultRouter()
 router.register("games", GameViewSet, basename="game")
 router.register("genres", GenreViewSet, basename="genre")
 router.register("developers", DeveloperViewSet, basename="developer")
+router.register("stamps", StampViewSet, basename="stamp")
 
 urlpatterns = router.urls + [
     path(
@@ -39,6 +43,16 @@ urlpatterns = router.urls + [
         "replies/<int:pk>/",
         ReplyDetailView.as_view(),
         name="reply-detail",
+    ),
+    path(
+        "reviews/<int:review_id>/stamps/",
+        ReviewStampCreateView.as_view(),
+        name="review-stamps",
+    ),
+    path(
+        "reviews/<int:review_id>/stamps/<int:stamp_id>/",
+        ReviewStampDeleteView.as_view(),
+        name="review-stamp-detail",
     ),
     path("auth/register/", RegisterView.as_view(), name="auth-register"),
     path("auth/login/", LoginView.as_view(), name="auth-login"),

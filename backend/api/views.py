@@ -11,7 +11,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from . import services
 from .filters import GameFilter
-from .models import Developer, Game, Genre, Review, ReviewReply
+from .models import Developer, Game, Genre, Review, ReviewReply, ReviewStamp, Stamp
 from .serializers import (
     DeveloperSerializer,
     GameSerializer,
@@ -20,6 +20,8 @@ from .serializers import (
     RegisterSerializer,
     ReplySerializer,
     ReviewSerializer,
+    StampMarkCreateSerializer,
+    StampSerializer,
     UserSerializer,
 )
 
@@ -112,6 +114,14 @@ class DeveloperViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_field = "slug"
 
 
+class StampViewSet(viewsets.ReadOnlyModelViewSet):
+    """Public stamp catalog used by the review palette."""
+
+    queryset = Stamp.objects.all()
+    serializer_class = StampSerializer
+    permission_classes = [AllowAny]
+
+
 class GameReviewListCreateView(generics.ListCreateAPIView):
     """Reviews of one game.
 
@@ -135,7 +145,7 @@ class GameReviewListCreateView(generics.ListCreateAPIView):
         return (
             Review.objects.filter(game=self.get_game())
             .select_related("author")
-            .prefetch_related("replies__author")
+            .prefetch_related("replies__author", "stamp_marks__stamp")
         )
 
     def create(self, request, *args, **kwargs):
@@ -209,6 +219,71 @@ class ReplyDetailView(generics.RetrieveUpdateDestroyAPIView):
         return ReviewReply.objects.filter(
             author=self.request.user,
         ).select_related("author")
+
+
+class ReviewStampCreateView(APIView):
+    """Attach one stamp to a review; your own review cannot be stamped.
+
+    A user may install the same stamp several times, so each request adds one
+    installation instead of toggling.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, review_id):
+        review = get_object_or_404(Review, pk=review_id)
+        if review.author_id == request.user.pk:
+            return Response(
+                {"detail": "You cannot stamp your own review."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = StampMarkCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        stamp = serializer.validated_data["stamp"]
+        ReviewStamp.objects.create(
+            review=review,
+            stamp=stamp,
+            author=request.user,
+        )
+
+        marks = ReviewStamp.objects.filter(review=review, stamp=stamp)
+        return Response(
+            {
+                "id": stamp.pk,
+                "emoji": stamp.emoji,
+                "text": stamp.text,
+                "count": marks.count(),
+                "by_me": True,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ReviewStampDeleteView(APIView):
+    """Remove one of your own stamp installations from a review."""
+
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, review_id, stamp_id):
+        review = get_object_or_404(Review, pk=review_id)
+        mark = (
+            ReviewStamp.objects.filter(
+                review=review,
+                stamp_id=stamp_id,
+                author=request.user,
+            )
+            .order_by("-created_at", "-id")
+            .first()
+        )
+        if mark is None:
+            return Response(
+                {"detail": "You have not stamped this review with that stamp."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        mark.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class RegisterView(APIView):

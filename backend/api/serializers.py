@@ -6,7 +6,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 
 from . import services
-from .models import Developer, Game, Genre, Review, ReviewReply
+from .models import Developer, Game, Genre, Review, ReviewReply, Stamp
 
 User = get_user_model()
 
@@ -211,10 +211,26 @@ class ReplySerializer(serializers.ModelSerializer):
         read_only_fields = ("id", "author", "created_at", "updated_at")
 
 
+class StampSerializer(serializers.ModelSerializer):
+    """Public stamp catalog entry."""
+
+    class Meta:
+        model = Stamp
+        fields = ("id", "emoji", "text")
+        read_only_fields = fields
+
+
+class StampMarkCreateSerializer(serializers.Serializer):
+    """Payload for attaching one stamp to a review."""
+
+    stamp = serializers.PrimaryKeyRelatedField(queryset=Stamp.objects.all())
+
+
 class ReviewSerializer(serializers.ModelSerializer):
     author = ReviewAuthorSerializer(read_only=True)
     rating = serializers.IntegerField(min_value=0, max_value=5)
     replies = ReplySerializer(many=True, read_only=True)
+    stamps = serializers.SerializerMethodField()
 
     class Meta:
         model = Review
@@ -224,7 +240,32 @@ class ReviewSerializer(serializers.ModelSerializer):
             "rating",
             "text",
             "replies",
+            "stamps",
             "created_at",
             "updated_at",
         )
         read_only_fields = ("id", "author", "created_at", "updated_at")
+
+    def get_stamps(self, obj):
+        """Group stamp installations into `{id, emoji, text, count, by_me}`."""
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        user_id = user.pk if user is not None and user.is_authenticated else None
+
+        grouped = {}
+        for mark in obj.stamp_marks.all():
+            stamp = mark.stamp
+            entry = grouped.setdefault(
+                stamp.pk,
+                {
+                    "id": stamp.pk,
+                    "emoji": stamp.emoji,
+                    "text": stamp.text,
+                    "count": 0,
+                    "by_me": False,
+                },
+            )
+            entry["count"] += 1
+            if user_id is not None and mark.author_id == user_id:
+                entry["by_me"] = True
+        return sorted(grouped.values(), key=lambda item: item["text"])

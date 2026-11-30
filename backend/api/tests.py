@@ -12,7 +12,16 @@ from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from . import services, steam
-from .models import Developer, Game, Genre, Review, ReviewReply, SteamSnapshot
+from .models import (
+    Developer,
+    Game,
+    Genre,
+    Review,
+    ReviewReply,
+    ReviewStamp,
+    Stamp,
+    SteamSnapshot,
+)
 
 User = get_user_model()
 
@@ -1102,6 +1111,300 @@ class ReplyTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(ReviewReply.objects.filter(pk=reply.pk).exists())
+
+
+class StampTests(APITestCase):
+    def setUp(self):
+        self.developer = Developer.objects.create(name="CD Projekt Red")
+        self.game = Game.objects.create(
+            title="The Witcher 3",
+            release_year=2015,
+            developer=self.developer,
+        )
+        self.alice = User.objects.create_user(
+            username="alice",
+            email="alice@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.bob = User.objects.create_user(
+            username="bob",
+            email="bob@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.carol = User.objects.create_user(
+            username="carol",
+            email="carol@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.alice_review = Review.objects.create(
+            game=self.game,
+            author=self.alice,
+            rating=5,
+            text="Great game",
+        )
+        self.bob_review = Review.objects.create(
+            game=self.game,
+            author=self.bob,
+            rating=4,
+            text="Also great",
+        )
+        self.like = Stamp.objects.create(emoji="👍", text="Полезно")
+        self.funny = Stamp.objects.create(emoji="😂", text="Смешно")
+
+    def _list_url(self):
+        return reverse("game-reviews", kwargs={"slug": self.game.slug})
+
+    def _stamp_url(self, review=None):
+        return reverse(
+            "review-stamps",
+            kwargs={"review_id": (review or self.alice_review).pk},
+        )
+
+    def _mark_url(self, stamp, review=None):
+        return reverse(
+            "review-stamp-detail",
+            kwargs={
+                "review_id": (review or self.alice_review).pk,
+                "stamp_id": stamp.pk,
+            },
+        )
+
+    def _auth(self, user):
+        self.client.force_authenticate(user=user)
+
+    def _review_payload(self, review):
+        response = self.client.get(self._list_url())
+        return next(
+            item
+            for item in response.data["results"]
+            if item["id"] == review.pk
+        )
+
+    def test_stamp_catalog_is_public(self):
+        response = self.client.get(reverse("stamp-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            {(item["id"], item["emoji"], item["text"]) for item in response.data["results"]},
+            {
+                (self.like.pk, "👍", "Полезно"),
+                (self.funny.pk, "😂", "Смешно"),
+            },
+        )
+
+    def test_catalog_does_not_allow_writes(self):
+        response = self.client.post(
+            reverse("stamp-list"),
+            {"emoji": "🔥", "text": "Огонь"},
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+    def test_authenticated_user_can_stamp(self):
+        self._auth(self.bob)
+
+        response = self.client.post(
+            self._stamp_url(),
+            {"stamp": self.like.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["id"], self.like.pk)
+        self.assertEqual(response.data["text"], "Полезно")
+        self.assertEqual(response.data["count"], 1)
+        self.assertTrue(response.data["by_me"])
+        self.assertTrue(
+            ReviewStamp.objects.filter(
+                review=self.alice_review,
+                stamp=self.like,
+                author=self.bob,
+            ).exists()
+        )
+
+    def test_repeated_stamps_increase_count(self):
+        self._auth(self.bob)
+
+        first = self.client.post(
+            self._stamp_url(),
+            {"stamp": self.like.pk},
+            format="json",
+        )
+        second = self.client.post(
+            self._stamp_url(),
+            {"stamp": self.like.pk},
+            format="json",
+        )
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.data["count"], 2)
+        self.assertEqual(
+            ReviewStamp.objects.filter(
+                review=self.alice_review,
+                stamp=self.like,
+                author=self.bob,
+            ).count(),
+            2,
+        )
+
+    def test_anonymous_cannot_stamp(self):
+        response = self.client.post(
+            self._stamp_url(),
+            {"stamp": self.like.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(ReviewStamp.objects.count(), 0)
+
+    def test_cannot_stamp_own_review(self):
+        self._auth(self.alice)
+
+        response = self.client.post(
+            self._stamp_url(),
+            {"stamp": self.like.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(ReviewStamp.objects.count(), 0)
+
+    def test_unknown_stamp_returns_400(self):
+        self._auth(self.bob)
+
+        response = self.client.post(
+            self._stamp_url(),
+            {"stamp": 999999},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("stamp", response.data)
+
+    def test_unknown_review_returns_404(self):
+        self._auth(self.bob)
+
+        response = self.client.post(
+            reverse("review-stamps", kwargs={"review_id": 999999}),
+            {"stamp": self.like.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_stamps_are_nested_in_review_list(self):
+        ReviewStamp.objects.create(
+            review=self.alice_review,
+            stamp=self.like,
+            author=self.bob,
+        )
+        ReviewStamp.objects.create(
+            review=self.alice_review,
+            stamp=self.like,
+            author=self.bob,
+        )
+        ReviewStamp.objects.create(
+            review=self.alice_review,
+            stamp=self.funny,
+            author=self.carol,
+        )
+        self._auth(self.bob)
+
+        review = self._review_payload(self.alice_review)
+
+        self.assertEqual(
+            review["stamps"],
+            [
+                {
+                    "id": self.like.pk,
+                    "emoji": "👍",
+                    "text": "Полезно",
+                    "count": 2,
+                    "by_me": True,
+                },
+                {
+                    "id": self.funny.pk,
+                    "emoji": "😂",
+                    "text": "Смешно",
+                    "count": 1,
+                    "by_me": False,
+                },
+            ],
+        )
+
+    def test_anonymous_sees_by_me_false(self):
+        ReviewStamp.objects.create(
+            review=self.alice_review,
+            stamp=self.like,
+            author=self.bob,
+        )
+
+        review = self._review_payload(self.alice_review)
+
+        self.assertEqual(review["stamps"][0]["count"], 1)
+        self.assertFalse(review["stamps"][0]["by_me"])
+        self.assertEqual(self._review_payload(self.bob_review)["stamps"], [])
+
+    def test_delete_removes_one_mark(self):
+        ReviewStamp.objects.create(
+            review=self.alice_review,
+            stamp=self.like,
+            author=self.bob,
+        )
+        ReviewStamp.objects.create(
+            review=self.alice_review,
+            stamp=self.like,
+            author=self.bob,
+        )
+        self._auth(self.bob)
+
+        response = self.client.delete(self._mark_url(self.like))
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(
+            ReviewStamp.objects.filter(
+                review=self.alice_review,
+                stamp=self.like,
+                author=self.bob,
+            ).count(),
+            1,
+        )
+
+    def test_delete_without_mark_returns_404(self):
+        self._auth(self.bob)
+
+        response = self.client.delete(self._mark_url(self.like))
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_other_user_cannot_remove_mark(self):
+        mark = ReviewStamp.objects.create(
+            review=self.alice_review,
+            stamp=self.like,
+            author=self.bob,
+        )
+        self._auth(self.carol)
+
+        response = self.client.delete(self._mark_url(self.like))
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertTrue(ReviewStamp.objects.filter(pk=mark.pk).exists())
+
+    def test_deleting_stamp_removes_installations(self):
+        ReviewStamp.objects.create(
+            review=self.alice_review,
+            stamp=self.like,
+            author=self.bob,
+        )
+
+        self.like.delete()
+
+        self.assertEqual(ReviewStamp.objects.count(), 0)
 
 
 class SteamDataTests(APITestCase):

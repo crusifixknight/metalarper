@@ -189,6 +189,60 @@ class ReviewReply(models.Model):
         return f"{self.author} — ответ на {self.review_id}"
 
 
+class Stamp(models.Model):
+    """Stamp catalog entry: an emoji plus a short label.
+
+    Managed through the admin; users only attach existing stamps to reviews.
+    """
+
+    emoji = models.CharField("эмодзи", max_length=16)
+    text = models.CharField("текст", max_length=32, unique=True)
+
+    class Meta:
+        ordering = ["text"]
+        verbose_name = "штамп"
+        verbose_name_plural = "штампы"
+
+    def __str__(self):
+        return f"{self.emoji} {self.text}"
+
+
+class ReviewStamp(models.Model):
+    """One stamp installation on a review.
+
+    A user may install the same stamp several times, so there is no unique
+    constraint; the count is part of the review payload.
+    """
+
+    review = models.ForeignKey(
+        Review,
+        verbose_name="отзыв",
+        related_name="stamp_marks",
+        on_delete=models.CASCADE,
+    )
+    stamp = models.ForeignKey(
+        Stamp,
+        verbose_name="штамп",
+        related_name="marks",
+        on_delete=models.CASCADE,
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="автор",
+        related_name="review_stamps",
+        on_delete=models.CASCADE,
+    )
+    created_at = models.DateTimeField("создан", auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        verbose_name = "установленный штамп"
+        verbose_name_plural = "установленные штампы"
+
+    def __str__(self):
+        return f"{self.stamp} — {self.review_id}"
+
+
 class SteamSnapshot(models.Model):
     """Cache of external Steam data for a game card.
 
