@@ -177,6 +177,13 @@ class GameSerializer(serializers.ModelSerializer):
             games, many=True, context=self.context
         ).data
 
+    def get_user_rating_avg(self, obj: Game):
+        average = getattr(obj, "user_rating_avg", None)
+        return round(float(average), 1) if average is not None else None
+
+    def get_reviews_count(self, obj: Game):
+        return getattr(obj, "reviews_count", None) or 0
+
 
 class GameWriteSerializer(serializers.ModelSerializer):
     """Create or update a game card.
@@ -222,12 +229,6 @@ class GameWriteSerializer(serializers.ModelSerializer):
                 "A game cannot be related to itself."
             )
         return value
-    def get_user_rating_avg(self, obj: Game):
-        average = getattr(obj, "user_rating_avg", None)
-        return round(float(average), 1) if average is not None else None
-
-    def get_reviews_count(self, obj: Game):
-        return getattr(obj, "reviews_count", None) or 0
 
 
 class ReviewAuthorSerializer(serializers.ModelSerializer):
