@@ -60,6 +60,7 @@ export default async function EditGamePage({ params }: EditGamePageProps) {
       </div>
 
       <GameForm
+        mode="edit"
         game={game}
         developers={facets.developers}
         genres={facets.genres}

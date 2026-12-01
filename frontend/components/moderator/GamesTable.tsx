@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 
+import DeleteGameButton from "@/components/moderator/DeleteGameButton";
 import { resolveCoverUrl, type Game } from "@/lib/api";
 
 type GamesTableProps = {
@@ -80,6 +81,7 @@ export default function GamesTable({ games, query, total }: GamesTableProps) {
                     >
                       Открыть
                     </Link>
+                    <DeleteGameButton slug={game.slug} title={game.title} />
                   </div>
                 </td>
               </tr>

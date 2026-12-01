@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useActionState, useState } from "react";
 
-import { updateGameAction } from "@/app/actions/games";
+import { createGameAction, updateGameAction } from "@/app/actions/games";
 import {
   resolveCoverUrl,
   type Developer,
@@ -31,7 +31,9 @@ const errorClassName = "mt-1 text-xs text-red-600 dark:text-red-400";
 const hintClassName = "mt-1 text-xs text-gray-500 dark:text-gray-400";
 
 type GameFormProps = {
-  game: Game;
+  mode: "create" | "edit";
+  /** Present only in edit mode. */
+  game?: Game;
   developers: Developer[];
   genres: Genre[];
   /** Candidates for the related-games picker; the game itself is excluded. */
@@ -44,39 +46,49 @@ function toggleId(ids: number[], id: number): number[] {
     : [...ids, id];
 }
 
-/** Edit form for one game card. */
+/** Create or edit form for one game card. */
 export default function GameForm({
+  mode,
   game,
   developers,
   genres,
   relatedGames,
 }: GameFormProps) {
   const [state, formAction, isPending] = useActionState(
-    updateGameAction,
+    mode === "create" ? createGameAction : updateGameAction,
     EMPTY_GAME_FORM_STATE,
   );
 
   // Controlled fields keep their values when the action returns an error.
-  const [title, setTitle] = useState(game.title);
-  const [releaseYear, setReleaseYear] = useState(String(game.release_year));
-  const [developer, setDeveloper] = useState(String(game.developer.id));
-  const [description, setDescription] = useState(game.description);
-  const [ageRating, setAgeRating] = useState(game.age_rating);
+  const [title, setTitle] = useState(game?.title ?? "");
+  const [releaseYear, setReleaseYear] = useState(
+    game ? String(game.release_year) : "",
+  );
+  const [developer, setDeveloper] = useState(
+    game
+      ? String(game.developer.id)
+      : developers[0]
+        ? String(developers[0].id)
+        : "",
+  );
+  const [description, setDescription] = useState(game?.description ?? "");
+  const [ageRating, setAgeRating] = useState(game?.age_rating ?? "");
   const [steamAppId, setSteamAppId] = useState(
-    game.steam ? String(game.steam.appid) : "",
+    game?.steam ? String(game.steam.appid) : "",
   );
   const [selectedGenres, setSelectedGenres] = useState<number[]>(
-    game.genres.map((genre) => genre.id),
+    game?.genres.map((genre) => genre.id) ?? [],
   );
   const [selectedRelated, setSelectedRelated] = useState<number[]>(
-    game.related_games.map((related) => related.id),
+    game?.related_games.map((related) => related.id) ?? [],
   );
 
-  const cover = resolveCoverUrl(game.cover);
+  const cover = game ? resolveCoverUrl(game.cover) : null;
+  const isEdit = mode === "edit" && Boolean(game);
 
   return (
     <form action={formAction} className="space-y-6">
-      <input type="hidden" name="slug" value={game.slug} />
+      {game && <input type="hidden" name="slug" value={game.slug} />}
 
       {state.formError && (
         <p
@@ -255,11 +267,17 @@ export default function GameForm({
         <div className="space-y-5">
           <div>
             <span className={labelClassName}>Slug</span>
-            <code className="block rounded bg-gray-100 px-2 py-1.5 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-300">
-              {game.slug}
-            </code>
+            {game ? (
+              <code className="block rounded bg-gray-100 px-2 py-1.5 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                {game.slug}
+              </code>
+            ) : (
+              <p className={hintClassName}>Создастся автоматически.</p>
+            )}
             <p className={hintClassName}>
-              Генерируется бэкендом и не меняется при редактировании.
+              {game
+                ? "Генерируется бэкендом и не меняется при редактировании."
+                : "Бэкенд построит slug из названия после сохранения."}
             </p>
           </div>
 
@@ -269,7 +287,7 @@ export default function GameForm({
               {cover ? (
                 <Image
                   src={cover}
-                  alt={`Обложка игры ${game.title}`}
+                  alt={`Обложка игры ${title || "без названия"}`}
                   width={80}
                   height={120}
                   className="h-[120px] w-20 rounded object-cover"
@@ -292,7 +310,9 @@ export default function GameForm({
                   className="block w-full text-xs text-gray-600 file:mr-2 file:rounded file:border-0 file:bg-gray-100 file:px-2 file:py-1 file:text-xs file:font-medium file:text-gray-700 hover:file:bg-gray-200 dark:text-gray-300 dark:file:bg-gray-800 dark:file:text-gray-200"
                 />
                 <p className={hintClassName}>
-                  Новый файл заменит текущую обложку.
+                  {game
+                    ? "Новый файл заменит текущую обложку."
+                    : "Можно выбрать файл изображения."}
                 </p>
                 {state.fieldErrors.cover && (
                   <p id="game-cover-error" className={errorClassName}>
@@ -386,7 +406,13 @@ export default function GameForm({
           disabled={isPending}
           className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {isPending ? "Сохраняем…" : "Сохранить"}
+          {isPending
+            ? isEdit
+              ? "Сохраняем…"
+              : "Создаём…"
+            : isEdit
+              ? "Сохранить"
+              : "Создать"}
         </button>
         <Link
           href="/moderator/games"
@@ -394,12 +420,14 @@ export default function GameForm({
         >
           Отмена
         </Link>
-        <Link
-          href={`/games/${game.slug}`}
-          className="text-blue-600 hover:underline dark:text-blue-400"
-        >
-          Открыть страницу игры
-        </Link>
+        {game && (
+          <Link
+            href={`/games/${game.slug}`}
+            className="text-blue-600 hover:underline dark:text-blue-400"
+          >
+            Открыть страницу игры
+          </Link>
+        )}
       </div>
     </form>
   );

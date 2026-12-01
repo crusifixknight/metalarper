@@ -132,6 +132,39 @@ function writePayload(input: GameInput) {
   };
 }
 
+/** Creates a card. A cover, when present, goes in the same multipart request. */
+export function createGame(
+  input: GameInput,
+  cover: File | null,
+  access: string,
+): Promise<Game> {
+  const body = new FormData();
+
+  body.set("title", input.title);
+  body.set("release_year", String(input.release_year));
+  body.set("developer", String(input.developer));
+  body.set("description", input.description);
+  body.set("age_rating", input.age_rating);
+
+  for (const genre of input.genres) {
+    body.append("genres", String(genre));
+  }
+
+  for (const related of input.related_games) {
+    body.append("related_games", String(related));
+  }
+
+  if (input.steam_appid !== null) {
+    body.set("steam_appid", String(input.steam_appid));
+  }
+
+  if (cover) {
+    body.set("cover", cover);
+  }
+
+  return request<Game>("/api/games/", { method: "POST", body }, access);
+}
+
 /** Changes every editable field; the slug is left untouched by the backend. */
 export function updateGame(
   slug: string,
@@ -157,6 +190,15 @@ export function updateGameCover(
   return request<Game>(
     `/api/games/${encodeURIComponent(slug)}/`,
     { method: "PATCH", body },
+    access,
+  );
+}
+
+/** Deletes a card; the backend cascades the related links. */
+export async function deleteGame(slug: string, access: string): Promise<void> {
+  await request<null>(
+    `/api/games/${encodeURIComponent(slug)}/`,
+    { method: "DELETE" },
     access,
   );
 }

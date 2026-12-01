@@ -10,6 +10,12 @@ type ModeratorGamesPageProps = {
   searchParams: Promise<{ q?: string | string[]; notice?: string | string[] }>;
 };
 
+const NOTICE_MESSAGES: Record<string, string> = {
+  updated: "Карточка сохранена.",
+  created: "Карточка создана.",
+  deleted: "Карточка удалена.",
+};
+
 /**
  * The panel list shows every card at once: the catalog is small and the
  * moderator needs to find a game across pages.
@@ -23,7 +29,8 @@ export default async function ModeratorGamesPage({
   const rawNotice = Array.isArray(params.notice)
     ? params.notice[0]
     : params.notice;
-  const notice = rawNotice === "updated" ? rawNotice : null;
+  const notice =
+    rawNotice && rawNotice in NOTICE_MESSAGES ? rawNotice : null;
 
   let games: Game[];
 
@@ -44,12 +51,12 @@ export default async function ModeratorGamesPage({
 
   return (
     <section>
-      {notice === "updated" && (
+      {notice && (
         <p
           role="status"
           className="mb-4 rounded border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800 dark:border-green-900 dark:bg-green-950 dark:text-green-300"
         >
-          Карточка сохранена.
+          {NOTICE_MESSAGES[notice]}
         </p>
       )}
 
@@ -82,6 +89,12 @@ export default async function ModeratorGamesPage({
             </Link>
           )}
         </form>
+        <Link
+          href="/moderator/games/new"
+          className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        >
+          Создать игру
+        </Link>
       </div>
 
       <GamesTable games={visibleGames} query={query} total={games.length} />

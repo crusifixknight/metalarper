@@ -8,7 +8,13 @@ import {
   parseGameForm,
   type GameFormState,
 } from "@/lib/game-form";
-import { updateGame, updateGameCover } from "@/lib/games-api";
+import type { Game } from "@/lib/api";
+import {
+  createGame,
+  deleteGame,
+  updateGame,
+  updateGameCover,
+} from "@/lib/games-api";
 import { isModerator } from "@/lib/roles";
 import { withAccessToken } from "@/lib/server-access";
 import { getCurrentUser } from "@/lib/session";
@@ -92,4 +98,75 @@ export async function updateGameAction(
   }
 
   redirect("/moderator/games?notice=updated");
+}
+
+/** Creates a card and lets the backend generate its slug. */
+export async function createGameAction(
+  _previousState: GameFormState,
+  formData: FormData,
+): Promise<GameFormState> {
+  const denied = await denyNonModerator();
+
+  if (denied) {
+    return denied;
+  }
+
+  const parsed = parseGameForm(formData);
+
+  if (!parsed.ok) {
+    return parsed.state;
+  }
+
+  const { input, cover } = parsed.value;
+
+  let created: Game;
+
+  try {
+    created = await withAccessToken((access) =>
+      createGame(input, cover, access),
+    );
+  } catch (error) {
+    return describeGameError(error);
+  }
+
+  revalidatePath("/");
+  revalidatePath("/moderator/games");
+  revalidatePath(`/games/${created.slug}`);
+
+  redirect("/moderator/games?notice=created");
+}
+
+/** Deletes a card after the moderator confirms it in the browser. */
+export async function deleteGameAction(
+  _previousState: GameFormState,
+  formData: FormData,
+): Promise<GameFormState> {
+  const denied = await denyNonModerator();
+
+  if (denied) {
+    return denied;
+  }
+
+  const slug = String(formData.get("slug") ?? "").trim();
+
+  if (!slug) {
+    return {
+      status: "error",
+      formError: "Не указан slug игры.",
+      fieldErrors: {},
+    };
+  }
+
+  try {
+    await withAccessToken((access) => deleteGame(slug, access));
+  } catch (error) {
+    return describeGameError(error);
+  }
+
+  revalidatePath("/");
+  revalidatePath("/moderator/games");
+  revalidatePath(`/games/${slug}`);
+  revalidatePath(`/moderator/games/${slug}/edit`);
+
+  redirect("/moderator/games?notice=deleted");
 }
