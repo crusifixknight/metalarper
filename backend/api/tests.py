@@ -1,10 +1,14 @@
-from django.contrib.auth import get_user_model
+import shutil
+import tempfile
 from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
 
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group, Permission
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -12,6 +16,8 @@ from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from . import services, steam
+
+from .apps import MODERATOR_GROUP, MODERATOR_PERMISSIONS, create_moderator_group
 from .models import (
     Developer,
     Game,
@@ -22,6 +28,7 @@ from .models import (
     Stamp,
     SteamSnapshot,
 )
+
 
 User = get_user_model()
 
@@ -1671,3 +1678,413 @@ class GameRelationsTests(APITestCase):
         ids = [game["id"] for game in response.data["recommended_games"]]
 
         self.assertIn(self.delta.id, ids)
+
+
+class ModeratorRoleTests(TestCase):
+    """The moderator role is a group with game permissions only."""
+
+    def setUp(self):
+        self.group = Group.objects.get(name=MODERATOR_GROUP)
+        self.developer = Developer.objects.create(name="Studio")
+        self.genre = Genre.objects.create(name="RPG")
+
+    def _expected_codenames(self):
+        return {codename for _, codename in MODERATOR_PERMISSIONS}
+
+    def _permission_codenames(self):
+        return set(self.group.permissions.values_list("codename", flat=True))
+
+    def _create_user(self, username="moderator", is_staff=True):
+        # No password: tests use force_login, and hashing is unnecessarily slow.
+        user = User.objects.create_user(username=username, is_staff=is_staff)
+        user.groups.add(self.group)
+        return user
+
+    def _login(self, user):
+        self.client.force_login(user)
+
+    def test_group_and_permissions_are_created_by_migrations(self):
+        self.assertEqual(self._permission_codenames(), self._expected_codenames())
+
+    def test_setup_is_idempotent(self):
+        create_moderator_group()
+        create_moderator_group()
+
+        self.assertEqual(Group.objects.filter(name=MODERATOR_GROUP).count(), 1)
+        self.assertEqual(self._permission_codenames(), self._expected_codenames())
+
+    def test_moderator_has_game_permissions_only(self):
+        user = self._create_user()
+
+        self.assertEqual(
+            user.get_all_permissions(),
+            {f"api.{codename}" for codename in self._expected_codenames()},
+        )
+
+    def test_moderator_can_open_game_admin(self):
+        user = self._create_user()
+        self._login(user)
+
+        self.assertEqual(
+            self.client.get(reverse("admin:api_game_changelist")).status_code, 200
+        )
+        self.assertEqual(
+            self.client.get(reverse("admin:api_game_add")).status_code, 200
+        )
+
+    def test_moderator_can_create_game(self):
+        user = self._create_user()
+        self._login(user)
+
+        response = self.client.post(
+            reverse("admin:api_game_add"),
+            {
+                "title": "New Game",
+                "release_year": 2020,
+                "developer": self.developer.pk,
+                "_save": "Save",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        game = Game.objects.get(title="New Game")
+        self.assertEqual(game.slug, "new-game")
+        self.assertEqual(game.developer, self.developer)
+
+    def test_moderator_can_delete_game(self):
+        game = Game.objects.create(
+            title="Old Game", release_year=2001, developer=self.developer
+        )
+        user = self._create_user()
+        self._login(user)
+
+        self.assertEqual(
+            self.client.get(
+                reverse("admin:api_game_delete", args=[game.pk])
+            ).status_code,
+            200,
+        )
+        response = self.client.post(
+            reverse("admin:api_game_delete", args=[game.pk]), {"post": "yes"}
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Game.objects.filter(pk=game.pk).exists())
+
+    def test_moderator_cannot_add_directories(self):
+        user = self._create_user()
+        self._login(user)
+
+        self.assertEqual(
+            self.client.get(reverse("admin:api_developer_add")).status_code, 403
+        )
+        self.assertEqual(
+            self.client.get(reverse("admin:api_genre_add")).status_code, 403
+        )
+
+    def test_moderator_can_view_directories(self):
+        user = self._create_user()
+        self._login(user)
+
+        self.assertEqual(
+            self.client.get(reverse("admin:api_developer_changelist")).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(reverse("admin:api_genre_changelist")).status_code, 200
+        )
+
+    def test_non_staff_user_is_redirected_from_admin(self):
+        user = self._create_user(username="player", is_staff=False)
+        self._login(user)
+
+        response = self.client.get(reverse("admin:api_game_changelist"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("admin:login"), response["Location"])
+
+
+class GameWriteApiTests(APITestCase):
+    """Moderators create, change and delete cards through the API."""
+
+    #: Smallest valid PNG, enough for ImageField validation.
+    PNG_1X1 = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
+        b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+
+    def setUp(self):
+        self.developer = Developer.objects.create(name="Studio")
+        self.other_developer = Developer.objects.create(name="Other Studio")
+        self.rpg = Genre.objects.create(name="RPG")
+        self.action = Genre.objects.create(name="Action")
+
+        self.game = Game.objects.create(
+            title="Existing Game",
+            release_year=2001,
+            developer=self.developer,
+            age_rating="12+",
+        )
+        self.game.genres.add(self.rpg)
+
+        self.group = Group.objects.get(name=MODERATOR_GROUP)
+        self.moderator = User.objects.create_user(username="moderator")
+        self.moderator.groups.add(self.group)
+
+        self.list_url = reverse("game-list")
+
+    def _detail_url(self, game=None):
+        game = game or self.game
+        return reverse("game-detail", kwargs={"slug": game.slug})
+
+    def _payload(self, **overrides):
+        return {
+            "title": "New Game",
+            "release_year": 2020,
+            "developer": self.developer.pk,
+            **overrides,
+        }
+
+    def test_anonymous_cannot_write(self):
+        self.assertEqual(
+            self.client.post(
+                self.list_url, self._payload(), format="json"
+            ).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.assertEqual(
+            self.client.patch(
+                self._detail_url(), {"title": "Renamed"}, format="json"
+            ).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.assertEqual(
+            self.client.delete(self._detail_url()).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_user_without_permissions_cannot_write(self):
+        self.client.force_authenticate(User.objects.create_user(username="player"))
+
+        response = self.client.post(
+            self.list_url, self._payload(), format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertFalse(Game.objects.filter(title="New Game").exists())
+
+    def test_moderator_creates_game(self):
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.post(
+            self.list_url,
+            self._payload(
+                genres=[self.rpg.pk], related_games=[self.game.pk]
+            ),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["slug"], "new-game")
+        self.assertEqual(response.data["developer"]["id"], self.developer.pk)
+        self.assertEqual(
+            [genre["id"] for genre in response.data["genres"]], [self.rpg.pk]
+        )
+        self.assertIsNone(response.data["steam"])
+        self.assertEqual(
+            [game["id"] for game in response.data["related_games"]],
+            [self.game.pk],
+        )
+        self.assertIn(
+            self.game.pk,
+            [game["id"] for game in response.data["recommended_games"]],
+        )
+
+        game = Game.objects.get(title="New Game")
+        self.assertTrue(game.genres.filter(pk=self.rpg.pk).exists())
+        self.assertTrue(game.related_games.filter(pk=self.game.pk).exists())
+
+    def test_create_rejects_unknown_relations(self):
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.post(
+            self.list_url, self._payload(developer=999999), format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("developer", response.data)
+
+        response = self.client.post(
+            self.list_url, self._payload(genres=[999999]), format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("genres", response.data)
+
+    def test_create_rejects_year_before_1950(self):
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.post(
+            self.list_url, self._payload(release_year=1949), format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("release_year", response.data)
+
+    def test_create_rejects_duplicate_steam_appid(self):
+        Game.objects.create(
+            title="With AppID",
+            release_year=2002,
+            developer=self.developer,
+            steam_appid=70,
+        )
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.post(
+            self.list_url, self._payload(steam_appid=70), format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("steam_appid", response.data)
+
+    def test_patch_changes_only_given_fields(self):
+        self.client.force_authenticate(self.moderator)
+        slug = self.game.slug
+
+        response = self.client.patch(
+            self._detail_url(), {"title": "Renamed"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.game.refresh_from_db()
+        self.assertEqual(self.game.title, "Renamed")
+        self.assertEqual(self.game.slug, slug)
+        self.assertEqual(self.game.release_year, 2001)
+        self.assertEqual(self.game.age_rating, "12+")
+        self.assertEqual(self.game.developer, self.developer)
+        self.assertTrue(self.game.genres.filter(pk=self.rpg.pk).exists())
+
+    def test_put_requires_core_fields(self):
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.put(self._detail_url(), {}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            set(response.data), {"title", "release_year", "developer"}
+        )
+
+    def test_put_updates_card(self):
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.put(
+            self._detail_url(),
+            {
+                "title": "Replaced",
+                "release_year": 2021,
+                "developer": self.other_developer.pk,
+                "genres": [self.action.pk],
+                "description": "Updated",
+                "age_rating": "18+",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.game.refresh_from_db()
+        self.assertEqual(self.game.title, "Replaced")
+        self.assertEqual(self.game.release_year, 2021)
+        self.assertEqual(self.game.developer, self.other_developer)
+        self.assertEqual(self.game.description, "Updated")
+        self.assertEqual(self.game.age_rating, "18+")
+        self.assertEqual(
+            set(self.game.genres.values_list("id", flat=True)),
+            {self.action.pk},
+        )
+
+    def test_moderator_deletes_game(self):
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.delete(self._detail_url())
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Game.objects.filter(pk=self.game.pk).exists())
+        self.assertEqual(
+            self.client.get(self._detail_url()).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+    def test_change_permission_does_not_allow_delete(self):
+        editor = User.objects.create_user(username="editor")
+        editor.user_permissions.add(
+            Permission.objects.get(
+                content_type__app_label="api", codename="add_game"
+            ),
+            Permission.objects.get(
+                content_type__app_label="api", codename="change_game"
+            ),
+        )
+        self.client.force_authenticate(editor)
+
+        response = self.client.delete(self._detail_url())
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(Game.objects.filter(pk=self.game.pk).exists())
+
+    def test_jwt_token_allows_write(self):
+        token = RefreshToken.for_user(self.moderator).access_token
+
+        response = self.client.post(
+            self.list_url,
+            self._payload(),
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_related_game_cannot_be_itself(self):
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.patch(
+            self._detail_url(),
+            {"related_games": [self.game.pk]},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("related_games", response.data)
+
+    def test_cover_is_uploaded_via_multipart(self):
+        media_root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, media_root, ignore_errors=True)
+        cover = SimpleUploadedFile(
+            "cover.png", self.PNG_1X1, content_type="image/png"
+        )
+        self.client.force_authenticate(self.moderator)
+
+        with override_settings(MEDIA_ROOT=media_root):
+            response = self.client.post(
+                self.list_url,
+                {**self._payload(), "cover": cover},
+                format="multipart",
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertIn("/media/games/covers/", response.data["cover"])
+        self.assertTrue(Game.objects.get(title="New Game").cover.name)
+
+    def test_directories_are_read_only(self):
+        self.client.force_authenticate(self.moderator)
+
+        self.assertEqual(
+            self.client.post(
+                reverse("developer-list"), {"name": "New Studio"}, format="json"
+            ).status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse("genre-list"), {"name": "New Genre"}, format="json"
+            ).status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )

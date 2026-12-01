@@ -185,6 +185,52 @@ class GameSerializer(serializers.ModelSerializer):
         return getattr(obj, "reviews_count", None) or 0
 
 
+class GameWriteSerializer(serializers.ModelSerializer):
+    """Create or update a game card.
+
+    Relations are passed as IDs of existing records: moderators edit the
+    catalog, but do not manage the developer and genre directories. The view
+    renders the response with ``GameSerializer``, so a write returns the same
+    shape as the detail endpoint.
+    """
+
+    developer = serializers.PrimaryKeyRelatedField(
+        queryset=Developer.objects.all()
+    )
+    genres = serializers.PrimaryKeyRelatedField(
+        queryset=Genre.objects.all(),
+        many=True,
+        required=False,
+    )
+    related_games = serializers.PrimaryKeyRelatedField(
+        queryset=Game.objects.all(),
+        many=True,
+        required=False,
+    )
+
+    class Meta:
+        model = Game
+        fields = (
+            "title",
+            "slug",
+            "release_year",
+            "developer",
+            "genres",
+            "description",
+            "age_rating",
+            "cover",
+            "steam_appid",
+            "related_games",
+        )
+
+    def validate_related_games(self, value):
+        if self.instance is not None and self.instance in value:
+            raise serializers.ValidationError(
+                "A game cannot be related to itself."
+            )
+        return value
+
+
 class ReviewAuthorSerializer(serializers.ModelSerializer):
     """Public author card: enough to render "who wrote this review"."""
 

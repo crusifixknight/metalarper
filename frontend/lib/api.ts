@@ -303,6 +303,15 @@ export function getGame(slug: string): Promise<Game> {
 }
 
 /**
+ * The whole catalog without filters, for the moderator panel.
+ *
+ * The catalog page cache is intentionally bypassed: the panel must show a
+ * card right after it was created or changed.
+ */
+export function getAllGames(): Promise<Game[]> {
+  return collectPages(request<Paginated<Game>>("/api/games/"));
+  
+/** 
  * All reviews of one game, newest first.
  *
  * The endpoint is paginated, so every page is collected: the review list and

@@ -3,7 +3,12 @@ from django.db.models import Avg, Count, OuterRef, Subquery
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import generics, status, viewsets
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import (
+    SAFE_METHODS,
+    AllowAny,
+    DjangoModelPermissions,
+    IsAuthenticated
+)
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -15,6 +20,7 @@ from .models import Developer, Game, Genre, Review, ReviewReply, ReviewStamp, St
 from .serializers import (
     DeveloperSerializer,
     GameSerializer,
+    GameWriteSerializer,
     GenreSerializer,
     LoginSerializer,
     RegisterSerializer,
@@ -26,15 +32,16 @@ from .serializers import (
 )
 
 
-class GameViewSet(viewsets.ReadOnlyModelViewSet):
-    """Public read-only game catalog with filtering.
+class GameViewSet(viewsets.ModelViewSet):
+    """Game catalog: public reads, moderator-only writes.
 
+    Creating, changing and deleting a card requires the matching game model
+    permission (the «Модераторы» group grants them); reading stays public.
     Steam data is served from the cache; stale snapshots are refreshed in the
     background so responses do not depend on the external service's speed.
     """
 
     serializer_class = GameSerializer
-    permission_classes = [AllowAny]
     lookup_field = "slug"
 
     filter_backends = [DjangoFilterBackend]
@@ -65,6 +72,17 @@ class GameViewSet(viewsets.ReadOnlyModelViewSet):
             .distinct()
         )
 
+    def get_permissions(self):
+        if self.request.method in SAFE_METHODS:
+            return [AllowAny()]
+        # POST -> add_game, PUT/PATCH -> change_game, DELETE -> delete_game.
+        return [DjangoModelPermissions()]
+
+    def get_serializer_class(self):
+        if self.action in ("create", "update", "partial_update"):
+            return GameWriteSerializer
+        return GameSerializer
+
     def get_serializer_context(self):
         context = super().get_serializer_context()
         context["recommendations"] = getattr(self, "_recommendations", {})
@@ -75,6 +93,30 @@ class GameViewSet(viewsets.ReadOnlyModelViewSet):
         games = list(games)
         services.ensure_snapshots_async(games)
         self._recommendations = services.recommendations_for(games)
+
+    def _write_response(self, instance, status_code=status.HTTP_200_OK):
+        """Return the saved card in the same shape as the detail endpoint."""
+        self._prepare([instance])
+        serializer = GameSerializer(
+            instance, context=self.get_serializer_context()
+        )
+        return Response(serializer.data, status=status_code)
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        instance = serializer.save()
+        return self._write_response(instance, status.HTTP_201_CREATED)
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+        serializer = self.get_serializer(
+            instance, data=request.data, partial=partial
+        )
+        serializer.is_valid(raise_exception=True)
+        instance = serializer.save()
+        return self._write_response(instance)
 
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())

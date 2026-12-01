@@ -12,8 +12,9 @@ code so you don't waste time figuring out the structure.
   managed through the Django admin.
 - `frontend/` — Next.js 16 (App Router, Server Components) + Tailwind CSS 4:
   the catalog with filters/search/sorting, a header auth panel
-  (login/registration), and game pages with Steam metadata plus related and
-  recommended games. Data is fetched from the backend **server-side only**.
+  (login/registration), game pages with Steam metadata plus related and
+  recommended games, and a moderator panel for game cards. Data is fetched
+  from the backend **server-side only**.
 
 UI text in Russian, code comments - English. Frontend docs — `frontend/README.md`.
 
@@ -154,6 +155,12 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getGameReviews` (optional access token for stamp `by_me`), `getStamps`, `getFacets`, filter parsing, sorting, pagination, `resolveCoverUrl`; includes `SteamData`/`GameBrief`/`Review`/`ReviewReply`/`ReviewStamp`/`Stamp`, the site aggregates `user_rating_avg`/`reviews_count`, and the related/recommended fields |
 | `frontend/lib/auth-api.ts` | server-side client for `/api/auth/*`: `login`, `register`, `refreshSession`, `AuthApiError` with per-field errors |
 | `frontend/lib/auth-errors.ts` | maps API/DRF errors to Russian messages and builds `AuthFormState` for `useActionState` |
+| `frontend/lib/roles.ts` | server-only UI role: parses `MODERATOR_USERNAMES`, `isModerator()` |
+| `frontend/lib/moderator.ts` | `requireModerator()` guard: reads the session and calls `notFound()` for non-moderators |
+| `frontend/lib/server-access.ts` | `withAccessToken()`: authenticated server requests with one access-token refresh; `SessionExpiredError` |
+| `frontend/lib/games-api.ts` | moderator write client: `createGame`, `updateGame`, `updateGameCover`, `deleteGame`, `GameApiError` |
+| `frontend/lib/game-form.ts` | game form state, parsing/validation and Russian DRF error mapping |
+| `frontend/app/actions/games.ts` | moderator Server Actions for game writes; re-check the role and revalidate the catalog |
 | `frontend/lib/session.ts` | HttpOnly cookies `ml_access`/`ml_refresh`/`ml_user`: set, clear, read the current user, and replace an expired access token |
 | `frontend/lib/reviews-api.ts` | server-side client for `POST /api/games/<slug>/reviews/`, `PATCH`/`DELETE /api/reviews/<id>/`, replies (`POST /api/reviews/<id>/replies/`, `PATCH`/`DELETE /api/replies/<id>/`), and stamps (`POST /api/reviews/<id>/stamps/`, `DELETE /api/reviews/<id>/stamps/<stamp_id>/`); `ReviewApiError` with per-field errors |
 | `frontend/lib/review-form.ts` | `ReviewFormState`/`ReviewFieldErrors` and `ReplyFormState`/`ReplyFieldErrors` shared with the review actions, the reply length limit, plus the Russian plural helper `formatReviewCount` |
@@ -180,7 +187,15 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/reviews/StampPalette.tsx` | client «Добавить штамп» button with the public catalog; adds one installation, guests get a sign-in hint |
 | `frontend/components/reviews/ReviewSummary.tsx` | average rating and static 5→1 star count bars |
 | `frontend/components/CatalogSkeleton.tsx` | catalog skeleton with `CATALOG_PAGE_SIZE` cards |
-| `frontend/components/auth/AuthStatus.tsx` | server part of the header: reads the session cookie, renders the user and logout, or `AuthMenu` |
+| `frontend/components/auth/AuthStatus.tsx` | server part of the header: reads the session cookie, renders the user and logout, or `AuthMenu`; adds the moderator badge and panel link |
+| `frontend/components/RoleBadge.tsx` | «Модератор» badge next to the username |
+| `frontend/app/moderator/layout.tsx` | moderator guard and shared panel frame (`instant = false`) |
+| `frontend/app/moderator/games/page.tsx` | game list with title/slug/developer search, create button, notices and API error states |
+| `frontend/components/moderator/GamesTable.tsx` | panel table: cover, title, slug, year, developer, genres, edit/public links and delete |
+| `frontend/app/moderator/games/new/page.tsx` | create page: directories and related-game candidates |
+| `frontend/app/moderator/games/[slug]/edit/page.tsx` | edit page: game, directories and related-game candidates |
+| `frontend/components/moderator/GameForm.tsx` | shared controlled create/edit form, including genres, related games and cover upload |
+| `frontend/components/moderator/DeleteGameButton.tsx` | delete button with browser confirmation and action error state |
 | `frontend/components/auth/AuthMenu.tsx` | client popover with the «Войти» button that switches between login and registration |
 | `frontend/components/auth/LoginForm.tsx` | client login form (`useActionState` + `loginAction`) |
 | `frontend/components/auth/RegisterForm.tsx` | client registration form (`useActionState` + `registerAction`) |
@@ -405,6 +420,14 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   Actions in `app/actions/auth.ts` set and clear them; `proxy.ts` refreshes the
   access token before rendering when it is missing or about to expire, and
   clears the session if the backend rejects the refresh token.
+- Authenticated writes go through `withAccessToken()` (`lib/server-access.ts`):
+  it renews the access cookie once on `401` and retries. Because it writes a
+  cookie, call it only from Server Actions or Route Handlers.
+- Game writes use `lib/games-api.ts`: `POST` sends the fields and cover in one
+  multipart request, `PATCH` sends text fields as JSON and replaces the cover
+  with a separate multipart request, `DELETE` removes the card. The slug is
+  generated by the backend: it is not sent on create and is shown read-only on
+  edit.
 - External data goes through `backend/api/steam.py` (HTTP) and
   `backend/api/services.py` (caching/refresh). Do not call Steam from views or
   serializers: the API must stay fast and independent of the external service.
@@ -426,9 +449,11 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
 - Covers: `resolveCoverUrl()` turns a relative path into an absolute one; the
   domain for `next/image` comes from `API_URL` in `next.config.ts`, so changing
   the backend domain only requires changing the environment variable.
-- Frontend environment variable: `API_URL` (default
-  `http://127.0.0.1:8000`). The `NEXT_PUBLIC_` prefix is not needed: requests are
-  server-side, so no CORS is required on the backend.
+- Frontend environment variables: `API_URL` (default
+  `http://127.0.0.1:8000`) and `MODERATOR_USERNAMES` (comma-separated usernames
+  that see the moderator UI; empty by default). The `NEXT_PUBLIC_` prefix is
+  not needed: requests and role checks run server-side, so no CORS is required
+  on the backend and the list never reaches the browser.
 - Commit style in history: a capitalized prefix (`Feat: ...`,
   `security: ...`).
 
@@ -458,6 +483,19 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   Python dependency versions are not pinned.
 - `frontend/node_modules` is not in the repository: run `npm install` before
   working on the frontend, otherwise you get neither Next types nor docs.
+- The moderator role is UI-only in the frontend: `MODERATOR_USERNAMES` decides
+  who sees the badge/panel, while the backend checks the Django group
+  «Модераторы» (`add/change/delete_game`). A name in the list without the group
+  gets `403` on write; permissions without the name simply hide the panel.
+  The `ml_user` cookie is not signed, so the list is not a security boundary —
+  server actions repeat the guard and the API is the real protection.
+- Editing a card with a new cover takes two requests: JSON `PATCH` for the
+  fields, then multipart `PATCH` only with `cover`. If the second request fails,
+  the text changes are already saved; the form reports the cover error
+  separately instead of rolling the card back.
+- Deleting a game through the API removes its M2M links and Steam snapshot but
+  leaves the cover file on disk. Clean `backend/media/games/covers/` manually
+  if orphaned files become a problem.
 - The current `db.sqlite3` is empty (0 games), and `backend/media/` does not
   exist yet — it will be created on the first cover upload. Use `/admin/` to
   populate data.

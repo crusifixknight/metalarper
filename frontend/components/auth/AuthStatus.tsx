@@ -1,5 +1,9 @@
+import Link from "next/link";
+
 import { logoutAction } from "@/app/actions/auth";
 import AuthMenu from "@/components/auth/AuthMenu";
+import RoleBadge from "@/components/RoleBadge";
+import { isModerator } from "@/lib/roles";
 import { getCurrentUser } from "@/lib/session";
 
 /**
@@ -15,14 +19,25 @@ export default async function AuthStatus() {
     return <AuthMenu />;
   }
 
+  const moderator = isModerator(user);
+
   return (
-    <div className="flex min-w-0 items-center gap-3 text-sm">
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-3 text-sm">
       <span
         className="max-w-[12rem] truncate font-medium text-gray-700 dark:text-gray-200"
         title={user.username}
       >
         {user.username}
       </span>
+      {moderator && <RoleBadge />}
+      {moderator && (
+        <Link
+          href="/moderator/games"
+          className="rounded border border-amber-300 px-3 py-1.5 text-sm font-medium text-amber-800 hover:bg-amber-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:border-amber-700 dark:text-amber-300 dark:hover:bg-amber-950"
+        >
+          Панель
+        </Link>
+      )}
       <form action={logoutAction}>
         <button
           type="submit"
