@@ -5,6 +5,7 @@ import { Suspense } from "react";
 
 import GameMeta from "@/components/GameMeta";
 import GameMiniCard from "@/components/GameMiniCard";
+import ReviewSection from "@/components/reviews/ReviewSection";
 import { ApiError, getGame, resolveCoverUrl } from "@/lib/api";
 
 type GamePageProps = {
@@ -136,6 +137,8 @@ async function GameDetails({ params }: GamePageProps) {
           </p>
         )}
       </section>
+
+      <ReviewSection game={game} />
     </>
   );
 }

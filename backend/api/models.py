@@ -1,4 +1,5 @@
-from django.core.validators import MinValueValidator
+from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils.text import slugify
 
@@ -110,6 +111,136 @@ class Game(models.Model):
         if not self.slug:
             self.slug = unique_slug(Game, self.title, self.pk)
         super().save(*args, **kwargs)
+
+
+class Review(models.Model):
+    """User review of a game.
+
+    One review per user per game; the author is a required part of the review
+    so the frontend can show who wrote it.
+    """
+
+    game = models.ForeignKey(
+        Game,
+        verbose_name="игра",
+        related_name="reviews",
+        on_delete=models.CASCADE,
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="автор",
+        related_name="reviews",
+        on_delete=models.CASCADE,
+    )
+    text = models.TextField("текст", max_length=5000, blank=True)
+    rating = models.PositiveSmallIntegerField(
+        "оценка",
+        default=0,
+        validators=[MinValueValidator(0), MaxValueValidator(5)],
+    )
+    created_at = models.DateTimeField("создан", auto_now_add=True)
+    updated_at = models.DateTimeField("обновлён", auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        verbose_name = "отзыв"
+        verbose_name_plural = "отзывы"
+        constraints = [
+            models.UniqueConstraint(
+                fields=("game", "author"),
+                name="unique_review_per_game_author",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.author} — {self.game}"
+
+
+class ReviewReply(models.Model):
+    """Reply to a review.
+
+    Any authenticated user may reply, including the review's author. A user
+    can leave several replies under the same review, so there is no unique
+    constraint here.
+    """
+
+    review = models.ForeignKey(
+        Review,
+        verbose_name="отзыв",
+        related_name="replies",
+        on_delete=models.CASCADE,
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="автор",
+        related_name="review_replies",
+        on_delete=models.CASCADE,
+    )
+    text = models.TextField("текст", max_length=2000)
+    created_at = models.DateTimeField("создан", auto_now_add=True)
+    updated_at = models.DateTimeField("обновлён", auto_now=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        verbose_name = "ответ на отзыв"
+        verbose_name_plural = "ответы на отзывы"
+
+    def __str__(self):
+        return f"{self.author} — ответ на {self.review_id}"
+
+
+class Stamp(models.Model):
+    """Stamp catalog entry: an emoji plus a short label.
+
+    Managed through the admin; users only attach existing stamps to reviews.
+    """
+
+    emoji = models.CharField("эмодзи", max_length=16)
+    text = models.CharField("текст", max_length=32, unique=True)
+
+    class Meta:
+        ordering = ["text"]
+        verbose_name = "штамп"
+        verbose_name_plural = "штампы"
+
+    def __str__(self):
+        return f"{self.emoji} {self.text}"
+
+
+class ReviewStamp(models.Model):
+    """One stamp installation on a review.
+
+    A user may install the same stamp several times, so there is no unique
+    constraint; the count is part of the review payload.
+    """
+
+    review = models.ForeignKey(
+        Review,
+        verbose_name="отзыв",
+        related_name="stamp_marks",
+        on_delete=models.CASCADE,
+    )
+    stamp = models.ForeignKey(
+        Stamp,
+        verbose_name="штамп",
+        related_name="marks",
+        on_delete=models.CASCADE,
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="автор",
+        related_name="review_stamps",
+        on_delete=models.CASCADE,
+    )
+    created_at = models.DateTimeField("создан", auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        verbose_name = "установленный штамп"
+        verbose_name_plural = "установленные штампы"
+
+    def __str__(self):
+        return f"{self.stamp} — {self.review_id}"
 
 
 class SteamSnapshot(models.Model):

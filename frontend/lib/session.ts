@@ -41,6 +41,15 @@ export async function clearSessionCookies(): Promise<void> {
   store.delete(USER_COOKIE);
 }
 
+/**
+ * Replaces only the access token, keeping the user and refresh token.
+ * Used after a silent refresh of an expired access token.
+ */
+export async function setAccessCookie(access: string): Promise<void> {
+  const store = await cookies();
+  store.set(ACCESS_COOKIE, access, cookieOptions(ACCESS_MAX_AGE));
+}
+
 function isAuthUser(value: unknown): value is AuthUser {
   if (!value || typeof value !== "object") {
     return false;
@@ -74,4 +83,15 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Reads the access token from the session cookie.
+ *
+ * Used for read requests that depend on the user, such as `by_me` flags on
+ * review stamps. The token never leaves the server.
+ */
+export async function getAccessToken(): Promise<string | null> {
+  const store = await cookies();
+  return store.get(ACCESS_COOKIE)?.value ?? null;
 }

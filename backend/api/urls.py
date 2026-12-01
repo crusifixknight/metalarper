@@ -2,14 +2,58 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenRefreshView
 
-from .views import DeveloperViewSet, GameViewSet, GenreViewSet, LoginView, RegisterView
+from .views import (
+    DeveloperViewSet,
+    GameReviewListCreateView,
+    GameViewSet,
+    GenreViewSet,
+    LoginView,
+    RegisterView,
+    ReplyDetailView,
+    ReviewDetailView,
+    ReviewReplyCreateView,
+    ReviewStampCreateView,
+    ReviewStampDeleteView,
+    StampViewSet,
+)
 
 router = DefaultRouter()
 router.register("games", GameViewSet, basename="game")
 router.register("genres", GenreViewSet, basename="genre")
 router.register("developers", DeveloperViewSet, basename="developer")
+router.register("stamps", StampViewSet, basename="stamp")
 
 urlpatterns = router.urls + [
+    path(
+        "games/<slug:slug>/reviews/",
+        GameReviewListCreateView.as_view(),
+        name="game-reviews",
+    ),
+    path(
+        "reviews/<int:pk>/",
+        ReviewDetailView.as_view(),
+        name="review-detail",
+    ),
+    path(
+        "reviews/<int:review_id>/replies/",
+        ReviewReplyCreateView.as_view(),
+        name="review-replies",
+    ),
+    path(
+        "replies/<int:pk>/",
+        ReplyDetailView.as_view(),
+        name="reply-detail",
+    ),
+    path(
+        "reviews/<int:review_id>/stamps/",
+        ReviewStampCreateView.as_view(),
+        name="review-stamps",
+    ),
+    path(
+        "reviews/<int:review_id>/stamps/<int:stamp_id>/",
+        ReviewStampDeleteView.as_view(),
+        name="review-stamp-detail",
+    ),
     path("auth/register/", RegisterView.as_view(), name="auth-register"),
     path("auth/login/", LoginView.as_view(), name="auth-login"),
     path("auth/refresh/", TokenRefreshView.as_view(), name="auth-refresh"),
