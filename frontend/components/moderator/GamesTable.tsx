@@ -67,12 +67,20 @@ export default function GamesTable({ games, query, total }: GamesTableProps) {
                     : "—"}
                 </td>
                 <td className="px-3 py-2">
-                  <Link
-                    href={`/games/${game.slug}`}
-                    className="text-blue-600 hover:underline dark:text-blue-400"
-                  >
-                    Открыть
-                  </Link>
+                  <div className="flex flex-wrap gap-3">
+                    <Link
+                      href={`/moderator/games/${game.slug}/edit`}
+                      className="text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      Изменить
+                    </Link>
+                    <Link
+                      href={`/games/${game.slug}`}
+                      className="text-gray-600 hover:underline dark:text-gray-400"
+                    >
+                      Открыть
+                    </Link>
+                  </div>
                 </td>
               </tr>
             ))}

@@ -41,6 +41,27 @@ export async function clearSessionCookies(): Promise<void> {
   store.delete(USER_COOKIE);
 }
 
+/** Reads the access token for authenticated API calls. */
+export async function getAccessToken(): Promise<string | null> {
+  const store = await cookies();
+  return store.get(ACCESS_COOKIE)?.value ?? null;
+}
+
+/** Reads the refresh token; used when the access token is rejected. */
+export async function getRefreshToken(): Promise<string | null> {
+  const store = await cookies();
+  return store.get(REFRESH_COOKIE)?.value ?? null;
+}
+
+/**
+ * Stores a renewed access token without touching the rest of the session.
+ * Must be called from a Server Action.
+ */
+export async function setAccessCookie(access: string): Promise<void> {
+  const store = await cookies();
+  store.set(ACCESS_COOKIE, access, cookieOptions(ACCESS_MAX_AGE));
+}
+
 function isAuthUser(value: unknown): value is AuthUser {
   if (!value || typeof value !== "object") {
     return false;

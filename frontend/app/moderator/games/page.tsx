@@ -3,8 +3,11 @@ import Link from "next/link";
 import GamesTable from "@/components/moderator/GamesTable";
 import { ApiError, getAllGames, type Game } from "@/lib/api";
 
+/** The list reads search params and fresh API data, so it may block. */
+export const instant = false;
+
 type ModeratorGamesPageProps = {
-  searchParams: Promise<{ q?: string | string[] }>;
+  searchParams: Promise<{ q?: string | string[]; notice?: string | string[] }>;
 };
 
 /**
@@ -17,6 +20,10 @@ export default async function ModeratorGamesPage({
   const params = await searchParams;
   const rawQuery = Array.isArray(params.q) ? params.q[0] : params.q;
   const query = (rawQuery ?? "").trim();
+  const rawNotice = Array.isArray(params.notice)
+    ? params.notice[0]
+    : params.notice;
+  const notice = rawNotice === "updated" ? rawNotice : null;
 
   let games: Game[];
 
@@ -37,6 +44,15 @@ export default async function ModeratorGamesPage({
 
   return (
     <section>
+      {notice === "updated" && (
+        <p
+          role="status"
+          className="mb-4 rounded border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800 dark:border-green-900 dark:bg-green-950 dark:text-green-300"
+        >
+          Карточка сохранена.
+        </p>
+      )}
+
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <form
           action="/moderator/games"
