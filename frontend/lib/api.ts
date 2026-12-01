@@ -310,7 +310,7 @@ export function getGame(slug: string): Promise<Game> {
  */
 export function getAllGames(): Promise<Game[]> {
   return collectPages(request<Paginated<Game>>("/api/games/"));
-  
+}
 /** 
  * All reviews of one game, newest first.
  *
