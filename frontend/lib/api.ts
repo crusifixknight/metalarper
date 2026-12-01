@@ -248,6 +248,16 @@ export function getGame(slug: string): Promise<Game> {
   return request<Game>(`/api/games/${encodeURIComponent(slug)}/`);
 }
 
+/**
+ * The whole catalog without filters, for the moderator panel.
+ *
+ * The catalog page cache is intentionally bypassed: the panel must show a
+ * card right after it was created or changed.
+ */
+export function getAllGames(): Promise<Game[]> {
+  return collectPages(request<Paginated<Game>>("/api/games/"));
+}
+
 type GamesCacheEntry = { games: Game[]; expiresAt: number };
 
 const gamesCache = new Map<string, GamesCacheEntry>();

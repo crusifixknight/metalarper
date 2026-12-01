@@ -12,8 +12,9 @@ code so you don't waste time figuring out the structure.
   managed through the Django admin.
 - `frontend/` — Next.js 16 (App Router, Server Components) + Tailwind CSS 4:
   the catalog with filters/search/sorting, a header auth panel
-  (login/registration), and game pages with Steam metadata plus related and
-  recommended games. Data is fetched from the backend **server-side only**.
+  (login/registration), game pages with Steam metadata plus related and
+  recommended games, and a moderator panel for game cards. Data is fetched
+  from the backend **server-side only**.
 
 UI text in Russian, code comments - English. Frontend docs — `frontend/README.md`.
 
@@ -144,6 +145,8 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getFacets`, filter parsing, sorting, pagination, `resolveCoverUrl`; includes `SteamData`/`GameBrief` and the related/recommended fields |
 | `frontend/lib/auth-api.ts` | server-side client for `/api/auth/*`: `login`, `register`, `refreshSession`, `AuthApiError` with per-field errors |
 | `frontend/lib/auth-errors.ts` | maps API/DRF errors to Russian messages and builds `AuthFormState` for `useActionState` |
+| `frontend/lib/roles.ts` | server-only UI role: parses `MODERATOR_USERNAMES`, `isModerator()` |
+| `frontend/lib/moderator.ts` | `requireModerator()` guard: reads the session and calls `notFound()` for non-moderators |
 | `frontend/lib/session.ts` | HttpOnly cookies `ml_access`/`ml_refresh`/`ml_user`: set, clear, and read the current user |
 | `frontend/app/actions/auth.ts` | Server Actions `loginAction`, `registerAction`, `logoutAction`; revalidate the root layout |
 | `frontend/proxy.ts` | Next 16 proxy: refreshes the access token before rendering and clears the session when the refresh token is rejected |
@@ -158,7 +161,11 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/StarRating.tsx` | five-star fractional rating with an accessible label |
 | `frontend/components/GameMiniCard.tsx` | compact card for related and recommended games |
 | `frontend/components/CatalogSkeleton.tsx` | catalog skeleton with `CATALOG_PAGE_SIZE` cards |
-| `frontend/components/auth/AuthStatus.tsx` | server part of the header: reads the session cookie, renders the user and logout, or `AuthMenu` |
+| `frontend/components/auth/AuthStatus.tsx` | server part of the header: reads the session cookie, renders the user and logout, or `AuthMenu`; adds the moderator badge and panel link |
+| `frontend/components/RoleBadge.tsx` | «Модератор» badge next to the username |
+| `frontend/app/moderator/layout.tsx` | moderator guard and shared panel frame (`instant = false`) |
+| `frontend/app/moderator/games/page.tsx` | game list with title/slug/developer search and API error states |
+| `frontend/components/moderator/GamesTable.tsx` | panel table: cover, title, slug, year, developer, genres, public page link |
 | `frontend/components/auth/AuthMenu.tsx` | client popover with the «Войти» button that switches between login and registration |
 | `frontend/components/auth/LoginForm.tsx` | client login form (`useActionState` + `loginAction`) |
 | `frontend/components/auth/RegisterForm.tsx` | client registration form (`useActionState` + `registerAction`) |
@@ -336,9 +343,11 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
 - Covers: `resolveCoverUrl()` turns a relative path into an absolute one; the
   domain for `next/image` comes from `API_URL` in `next.config.ts`, so changing
   the backend domain only requires changing the environment variable.
-- Frontend environment variable: `API_URL` (default
-  `http://127.0.0.1:8000`). The `NEXT_PUBLIC_` prefix is not needed: requests are
-  server-side, so no CORS is required on the backend.
+- Frontend environment variables: `API_URL` (default
+  `http://127.0.0.1:8000`) and `MODERATOR_USERNAMES` (comma-separated usernames
+  that see the moderator UI; empty by default). The `NEXT_PUBLIC_` prefix is
+  not needed: requests and role checks run server-side, so no CORS is required
+  on the backend and the list never reaches the browser.
 - Commit style in history: a capitalized prefix (`Feat: ...`,
   `security: ...`).
 
@@ -368,6 +377,12 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   Python dependency versions are not pinned.
 - `frontend/node_modules` is not in the repository: run `npm install` before
   working on the frontend, otherwise you get neither Next types nor docs.
+- The moderator role is UI-only in the frontend: `MODERATOR_USERNAMES` decides
+  who sees the badge/panel, while the backend checks the Django group
+  «Модераторы» (`add/change/delete_game`). A name in the list without the group
+  gets `403` on write; permissions without the name simply hide the panel.
+  The `ml_user` cookie is not signed, so the list is not a security boundary —
+  server actions repeat the guard and the API is the real protection.
 - The current `db.sqlite3` is empty (0 games), and `backend/media/` does not
   exist yet — it will be created on the first cover upload. Use `/admin/` to
   populate data.
