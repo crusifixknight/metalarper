@@ -96,14 +96,3 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
     return null;
   }
 }
-
-/**
- * Reads the access token from the session cookie.
- *
- * Used for read requests that depend on the user, such as `by_me` flags on
- * review stamps. The token never leaves the server.
- */
-export async function getAccessToken(): Promise<string | null> {
-  const store = await cookies();
-  return store.get(ACCESS_COOKIE)?.value ?? null;
-}
