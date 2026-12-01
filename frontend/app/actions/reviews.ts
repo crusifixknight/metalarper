@@ -14,10 +14,12 @@ import {
 } from "@/lib/review-form";
 import {
   ReviewApiError,
+  addStamp,
   createReply,
   createReview,
   deleteReply,
   deleteReview,
+  removeStamp,
   updateReply,
   updateReview,
   type ReplyInput,
@@ -305,6 +307,88 @@ export async function deleteReplyAction(
       ok: false,
       error: fieldErrors.form ?? "Не удалось удалить ответ.",
     };
+  }
+
+  revalidatePath(`/games/${slug}`);
+  return { ok: true };
+}
+
+function describeStampAddFailure(error: unknown): string {
+  if (error instanceof ReviewApiError) {
+    if (error.status === 401) {
+      return "Сессия истекла. Войдите снова.";
+    }
+
+    if (error.status === 0) {
+      return error.message;
+    }
+
+    if (error.status === 404) {
+      return "Рецензия не найдена. Обновите страницу.";
+    }
+
+    if (error.status === 400) {
+      if (/own review/i.test(error.message)) {
+        return "Нельзя поставить штамп своей рецензии.";
+      }
+
+      if (error.fieldErrors.stamp) {
+        return "Такой штамп не найден.";
+      }
+    }
+
+    return "Не удалось добавить штамп.";
+  }
+
+  return "Не удалось добавить штамп. Попробуйте позже.";
+}
+
+function describeStampRemoveFailure(error: unknown): string {
+  if (error instanceof ReviewApiError) {
+    if (error.status === 401) {
+      return "Сессия истекла. Войдите снова.";
+    }
+
+    if (error.status === 0) {
+      return error.message;
+    }
+
+    if (error.status === 404) {
+      return "Штамп уже убран.";
+    }
+
+    return "Не удалось убрать штамп.";
+  }
+
+  return "Не удалось убрать штамп. Попробуйте позже.";
+}
+
+/** Adds one installation of a catalog stamp to a review. */
+export async function addStampAction(
+  reviewId: number,
+  stampId: number,
+  slug: string,
+): Promise<ReviewActionResult> {
+  try {
+    await withAccessToken((access) => addStamp(reviewId, stampId, access));
+  } catch (error) {
+    return { ok: false, error: describeStampAddFailure(error) };
+  }
+
+  revalidatePath(`/games/${slug}`);
+  return { ok: true };
+}
+
+/** Removes one installation of the current user's stamp from a review. */
+export async function removeStampAction(
+  reviewId: number,
+  stampId: number,
+  slug: string,
+): Promise<ReviewActionResult> {
+  try {
+    await withAccessToken((access) => removeStamp(reviewId, stampId, access));
+  } catch (error) {
+    return { ok: false, error: describeStampRemoveFailure(error) };
   }
 
   revalidatePath(`/games/${slug}`);

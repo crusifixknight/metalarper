@@ -92,6 +92,22 @@ export type ReviewReply = {
   updated_at: string;
 };
 
+/** A catalog stamp that can be attached to reviews. */
+export type Stamp = {
+  id: number;
+  emoji: string;
+  text: string;
+};
+
+/** Installations of one catalog stamp on a review. */
+export type ReviewStamp = {
+  id: number;
+  emoji: string;
+  text: string;
+  count: number;
+  by_me: boolean;
+};
+
 /** A user review as returned by `/api/games/<slug>/reviews/`. */
 export type Review = {
   id: number;
@@ -99,6 +115,7 @@ export type Review = {
   rating: number;
   text: string;
   replies: ReviewReply[];
+  stamps: ReviewStamp[];
   created_at: string;
   updated_at: string;
 };
@@ -152,12 +169,18 @@ export class ApiError extends Error {
   }
 }
 
-async function fetchJson<T>(url: string): Promise<T> {
+async function fetchJson<T>(
+  url: string,
+  access?: string | null,
+): Promise<T> {
   let response: Response;
 
   try {
     response = await fetch(url, {
-      headers: { Accept: "application/json" },
+      headers: {
+        Accept: "application/json",
+        ...(access ? { Authorization: `Bearer ${access}` } : {}),
+      },
       // Data must be fresh on every API request.
       cache: "no-store",
     });
@@ -179,8 +202,8 @@ async function fetchJson<T>(url: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-function request<T>(path: string): Promise<T> {
-  return fetchJson<T>(`${API_URL}${path}`);
+function request<T>(path: string, access?: string | null): Promise<T> {
+  return fetchJson<T>(`${API_URL}${path}`, access);
 }
 
 /** Guards against a pagination link pointing to a foreign host. */
@@ -201,6 +224,7 @@ function sameOriginUrl(url: string): string {
  */
 async function collectPages<T>(
   firstPage: Promise<Paginated<T>>,
+  access?: string | null,
 ): Promise<T[]> {
   const first = await firstPage;
   const items = [...first.results];
@@ -219,7 +243,7 @@ async function collectPages<T>(
       );
     }
 
-    const page = await fetchJson<Paginated<T>>(sameOriginUrl(next));
+    const page = await fetchJson<Paginated<T>>(sameOriginUrl(next), access);
     items.push(...page.results);
     next = page.next;
   }
@@ -282,14 +306,25 @@ export function getGame(slug: string): Promise<Game> {
  * All reviews of one game, newest first.
  *
  * The endpoint is paginated, so every page is collected: the review list and
- * the per-star summary both need the complete set.
+ * the per-star summary both need the complete set. Passing the access token
+ * makes the API fill `stamps[].by_me` for the current user.
  */
-export function getGameReviews(slug: string): Promise<Review[]> {
+export function getGameReviews(
+  slug: string,
+  access?: string | null,
+): Promise<Review[]> {
   return collectPages(
     request<Paginated<Review>>(
       `/api/games/${encodeURIComponent(slug)}/reviews/`,
+      access,
     ),
+    access,
   );
+}
+
+/** The public stamp catalog; small, so every page is collected. */
+export function getStamps(): Promise<Stamp[]> {
+  return collectPages(request<Paginated<Stamp>>("/api/stamps/"));
 }
 
 type GamesCacheEntry = { games: Game[]; expiresAt: number };

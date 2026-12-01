@@ -1,8 +1,34 @@
 import ReviewCard from "@/components/reviews/ReviewCard";
 import ReviewForm from "@/components/reviews/ReviewForm";
 import ReviewSummary from "@/components/reviews/ReviewSummary";
-import { getGameReviews, type Game, type Review } from "@/lib/api";
-import { getCurrentUser } from "@/lib/session";
+import {
+  ApiError,
+  getGameReviews,
+  getStamps,
+  type Game,
+  type Review,
+  type Stamp,
+} from "@/lib/api";
+import { getAccessToken, getCurrentUser } from "@/lib/session";
+
+/**
+ * The authenticated read fills `stamps[].by_me`; if the access token is
+ * rejected, fall back to the public list instead of hiding the reviews.
+ */
+async function loadReviews(
+  slug: string,
+  access: string | null,
+): Promise<Review[]> {
+  try {
+    return await getGameReviews(slug, access);
+  } catch (error) {
+    if (access && error instanceof ApiError && error.status === 401) {
+      return getGameReviews(slug);
+    }
+
+    throw error;
+  }
+}
 
 /**
  * Reviews of one game: the form (or a sign-in hint), the list of reviews and
@@ -10,11 +36,12 @@ import { getCurrentUser } from "@/lib/session";
  */
 export default async function ReviewSection({ game }: { game: Game }) {
   const user = await getCurrentUser();
+  const access = user ? await getAccessToken() : null;
 
   let reviews: Review[];
 
   try {
-    reviews = await getGameReviews(game.slug);
+    reviews = await loadReviews(game.slug, access);
   } catch {
     return (
       <section id="reviews" className="mt-8 scroll-mt-20">
@@ -27,6 +54,17 @@ export default async function ReviewSection({ game }: { game: Game }) {
   }
 
   const total = reviews.length;
+
+  // The stamp catalog is optional: a failure hides the stamp button without
+  // breaking the review list.
+  let stamps: Stamp[] = [];
+
+  try {
+    stamps = await getStamps();
+  } catch {
+    stamps = [];
+  }
+
   const average =
     total > 0
       ? reviews.reduce((sum, review) => sum + review.rating, 0) / total
@@ -69,6 +107,7 @@ export default async function ReviewSection({ game }: { game: Game }) {
                     review={review}
                     slug={game.slug}
                     currentUserId={user?.id ?? null}
+                    stamps={stamps}
                   />
                 </li>
               ))}

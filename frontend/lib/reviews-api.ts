@@ -5,7 +5,7 @@
  * pass it here. Nothing in this module runs in the browser.
  */
 
-import { API_URL, type Review, type ReviewReply } from "./api";
+import { API_URL, type Review, type ReviewReply, type ReviewStamp } from "./api";
 
 export type ReviewInput = {
   rating: number;
@@ -181,4 +181,30 @@ export function deleteReply(
   access: string,
 ): Promise<void> {
   return request<void>("DELETE", `/api/replies/${replyId}/`, access);
+}
+
+export function addStamp(
+  reviewId: number,
+  stampId: number,
+  access: string,
+): Promise<ReviewStamp> {
+  return request<ReviewStamp>(
+    "POST",
+    `/api/reviews/${reviewId}/stamps/`,
+    access,
+    { stamp: stampId },
+  );
+}
+
+/** Removes one installation of the current user's stamp. */
+export function removeStamp(
+  reviewId: number,
+  stampId: number,
+  access: string,
+): Promise<void> {
+  return request<void>(
+    "DELETE",
+    `/api/reviews/${reviewId}/stamps/${stampId}/`,
+    access,
+  );
 }
