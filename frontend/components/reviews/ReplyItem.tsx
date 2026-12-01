@@ -1,0 +1,98 @@
+"use client";
+
+import { useState, useTransition } from "react";
+
+import { deleteReplyAction } from "@/app/actions/reviews";
+import ReplyForm from "@/components/reviews/ReplyForm";
+import type { ReviewReply } from "@/lib/api";
+import { formatReviewDate } from "@/lib/review-format";
+
+type ReplyItemProps = {
+  reply: ReviewReply;
+  reviewId: number;
+  slug: string;
+  isOwn: boolean;
+};
+
+/** One reply: author, date and text. The author can edit or delete it. */
+export default function ReplyItem({
+  reply,
+  reviewId,
+  slug,
+  isOwn,
+}: ReplyItemProps) {
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  function handleDelete() {
+    if (!window.confirm("Удалить ответ?")) {
+      return;
+    }
+
+    setError(null);
+    startTransition(async () => {
+      const result = await deleteReplyAction(reply.id, slug);
+
+      if (!result.ok) {
+        setError(result.error ?? "Не удалось удалить ответ.");
+      }
+    });
+  }
+
+  return (
+    <li className="rounded border-l-2 border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-900">
+      <div className="flex flex-wrap items-baseline gap-2">
+        <span className="text-xs font-semibold text-gray-900 dark:text-gray-100">
+          {reply.author.username}
+        </span>
+        <span className="text-xs text-gray-500 dark:text-gray-400">
+          {formatReviewDate(reply.created_at)}
+        </span>
+      </div>
+
+      {editing ? (
+        <div className="mt-2">
+          <ReplyForm
+            reviewId={reviewId}
+            slug={slug}
+            reply={reply}
+            onDone={() => setEditing(false)}
+            onCancel={() => setEditing(false)}
+          />
+        </div>
+      ) : (
+        <>
+          <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-gray-700 dark:text-gray-300">
+            {reply.text}
+          </p>
+          {isOwn && (
+            <div className="mt-1 flex items-center gap-3 text-xs">
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                className="font-medium text-blue-600 hover:underline dark:text-blue-400"
+              >
+                Изменить
+              </button>
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={isPending}
+                className="font-medium text-red-600 hover:underline disabled:cursor-not-allowed disabled:opacity-60 dark:text-red-400"
+              >
+                {isPending ? "Удаляем…" : "Удалить"}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {error && (
+        <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+          {error}
+        </p>
+      )}
+    </li>
+  );
+}

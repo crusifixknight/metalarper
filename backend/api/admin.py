@@ -1,6 +1,15 @@
 from django.contrib import admin
 
-from .models import Developer, Game, Genre, SteamSnapshot
+from .models import (
+    Developer,
+    Game,
+    Genre,
+    Review,
+    ReviewReply,
+    ReviewStamp,
+    Stamp,
+    SteamSnapshot,
+)
 
 
 @admin.register(Developer)
@@ -39,6 +48,72 @@ class GameAdmin(admin.ModelAdmin):
         ("Каталог", {"fields": ("genres", "related_games", "description", "age_rating", "cover")}),
         ("Steam", {"fields": ("steam_appid",)}),
     )
+
+
+@admin.register(Stamp)
+class StampAdmin(admin.ModelAdmin):
+    """Stamp catalog: fully managed here, users only attach stamps."""
+
+    list_display = ("emoji", "text")
+    search_fields = ("text",)
+
+
+@admin.register(Review)
+class ReviewAdmin(admin.ModelAdmin):
+    list_display = ("game", "author", "rating", "created_at")
+    list_filter = ("rating", "created_at")
+    search_fields = ("game__title", "author__username", "text")
+    list_select_related = ("game", "author")
+
+
+@admin.register(ReviewReply)
+class ReviewReplyAdmin(admin.ModelAdmin):
+    """Replies are written by users; the admin is for inspection only."""
+
+    list_display = ("review", "author", "created_at")
+    list_filter = ("created_at",)
+    search_fields = ("review__game__title", "author__username", "text")
+    list_select_related = ("review", "author")
+    readonly_fields = (
+        "review",
+        "author",
+        "text",
+        "created_at",
+        "updated_at",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(ReviewStamp)
+class ReviewStampAdmin(admin.ModelAdmin):
+    """Stamp installations are written by users; inspection only."""
+
+    list_display = ("review", "stamp", "author", "created_at")
+    list_filter = ("stamp", "created_at")
+    search_fields = (
+        "review__game__title",
+        "stamp__text",
+        "author__username",
+    )
+    list_select_related = ("review", "stamp", "author")
+    readonly_fields = ("review", "stamp", "author", "created_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(SteamSnapshot)

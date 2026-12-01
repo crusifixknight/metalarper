@@ -110,14 +110,24 @@ cd frontend; npm run lint
 cd frontend; npm run build
 ```
 
-Automated tests exist only on the backend (`backend/api/tests.py`, 47 tests):
+Automated tests exist only on the backend (`backend/api/tests.py`, 101 tests):
 the list is public and paginated, detail by slug, `age_rating` is returned,
 unique slug generation; filters by genre/developer/year range/search, including
 `400` on an unknown slug or non-numeric year, and the `/api/genres/`,
 `/api/developers/` directories; user authentication (registration validation,
-duplicates, password rules, login errors, issued and refreshed JWTs); Steam
-snapshot caching with the TTL/stale flag, star calculation, and the
-`refresh_steam` command; `related_games` and genre-based `recommended_games`.
+duplicates, password rules, login errors, issued and refreshed JWTs); reviews
+(public per-game list scoped to the game, author exposed without email, newest
+first, `404` for an unknown slug; authenticated create, duplicate rejection,
+author-only update/delete, `401` for anonymous writes; required 0–5 rating,
+boundary and out-of-range checks, rating updates; game aggregates in list and
+detail, `null`/`0` without reviews, recalculation after edits; replies nested in
+the review list, authenticated create (including on your own review), required
+1–2000 text, author-only update/delete, `401`/`404` cases; public stamp catalog,
+authenticated stamping (repeatable), `by_me`/`count` aggregates, own-review and
+unknown-stamp rejection, removing one installation at a time, cascade on stamp
+deletion); Steam snapshot
+caching with the TTL/stale flag, star calculation, and the `refresh_steam`
+command; `related_games` and genre-based `recommended_games`.
 External HTTP is mocked in tests. There are no frontend tests.
 
 ## Code map
@@ -128,31 +138,35 @@ External HTTP is mocked in tests. There are no frontend tests.
 | --- | --- |
 | `backend/backend/settings.py` | settings: DRF, JWT (30 min access / 1 day refresh), pagination, SQLite, MEDIA, password validators |
 | `backend/backend/urls.py` | `/admin/`, `/api/`; media is served only when `DEBUG` |
-| `backend/api/models.py` | `Developer`, `Genre`, `Game`, `SteamSnapshot` + `unique_slug()` |
-| `backend/api/serializers.py` | auth serializers (`UserSerializer`, `RegisterSerializer`, `LoginSerializer`); nested `developer`/`genres`, flat `cover`, `steam`, `related_games`, `recommended_games`, `GameBriefSerializer` |
+| `backend/api/models.py` | `Developer`, `Genre`, `Game`, `Review`, `ReviewReply`, `Stamp`, `ReviewStamp`, `SteamSnapshot` + `unique_slug()` |
+| `backend/api/serializers.py` | auth serializers (`UserSerializer`, `RegisterSerializer`, `LoginSerializer`); nested `developer`/`genres`, flat `cover`, `steam`, `related_games`, `recommended_games`, `GameBriefSerializer`; review serializers (`ReviewAuthorSerializer`, `ReviewSerializer` with nested `replies` and grouped `stamps`, `ReplySerializer`); stamp serializers (`StampSerializer`, `StampMarkCreateSerializer`) |
 | `backend/api/filters.py` | `GameFilter`: `genres`, `developer`, `year_from`, `year_to`, `search` |
-| `backend/api/views.py` | `GameViewSet` + `GenreViewSet` + `DeveloperViewSet` (`AllowAny`, `lookup_field = "slug"`); `RegisterView` and `LoginView` (public, issue JWTs); list/retrieve trigger background refresh and recommendations |
+| `backend/api/views.py` | `GameViewSet` + `GenreViewSet` + `DeveloperViewSet` + `StampViewSet` (`AllowAny`, `lookup_field = "slug"` where applicable); `GameReviewListCreateView` (public review list, authenticated create), `ReviewDetailView` (author-only PATCH/DELETE), `ReviewReplyCreateView` (authenticated reply), `ReplyDetailView` (author-only PATCH/DELETE), `ReviewStampCreateView`/`ReviewStampDeleteView` (authenticated stamping, one installation per request); `RegisterView` and `LoginView` (public, issue JWTs); list/retrieve trigger background refresh and recommendations |
 | `backend/api/steam.py` | public Steam fetchers (no API key): current players, review summary, last news date |
 | `backend/api/services.py` | `SteamSnapshot` cache: TTL, stale-while-revalidate, background refresh, genre recommendations |
 | `backend/api/management/commands/refresh_steam.py` | cron/pre-warm command for the Steam cache (`--force`) |
-| `backend/api/urls.py` | DRF `DefaultRouter`: `games`, `genres`, `developers`; plus `auth/register/`, `auth/login/`, `auth/refresh/` |
-| `backend/api/admin.py` | registers all four models; `SteamSnapshot` is read-only |
+| `backend/api/urls.py` | DRF `DefaultRouter`: `games`, `genres`, `developers`, `stamps`; plus `games/<slug>/reviews/`, `reviews/<id>/`, `reviews/<id>/replies/`, `replies/<id>/`, `reviews/<id>/stamps/`, `reviews/<id>/stamps/<stamp_id>/`, `auth/register/`, `auth/login/`, `auth/refresh/` |
+| `backend/api/admin.py` | registers all models; `Stamp` is fully editable, `SteamSnapshot`, `ReviewReply` and `ReviewStamp` are read-only |
 
 ### Frontend
 
 | File | Purpose |
 | --- | --- |
-| `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getFacets`, filter parsing, sorting, pagination, `resolveCoverUrl`; includes `SteamData`/`GameBrief` and the related/recommended fields |
+| `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getGameReviews` (optional access token for stamp `by_me`), `getStamps`, `getFacets`, filter parsing, sorting, pagination, `resolveCoverUrl`; includes `SteamData`/`GameBrief`/`Review`/`ReviewReply`/`ReviewStamp`/`Stamp`, the site aggregates `user_rating_avg`/`reviews_count`, and the related/recommended fields |
 | `frontend/lib/auth-api.ts` | server-side client for `/api/auth/*`: `login`, `register`, `refreshSession`, `AuthApiError` with per-field errors |
 | `frontend/lib/auth-errors.ts` | maps API/DRF errors to Russian messages and builds `AuthFormState` for `useActionState` |
 | `frontend/lib/roles.ts` | server-only UI role: parses `MODERATOR_USERNAMES`, `isModerator()` |
 | `frontend/lib/moderator.ts` | `requireModerator()` guard: reads the session and calls `notFound()` for non-moderators |
-| `frontend/lib/session.ts` | HttpOnly cookies `ml_access`/`ml_refresh`/`ml_user`: set, clear, and read the current user |
 | `frontend/lib/server-access.ts` | `withAccessToken()`: authenticated server requests with one access-token refresh; `SessionExpiredError` |
 | `frontend/lib/games-api.ts` | moderator write client: `createGame`, `updateGame`, `updateGameCover`, `deleteGame`, `GameApiError` |
 | `frontend/lib/game-form.ts` | game form state, parsing/validation and Russian DRF error mapping |
-| `frontend/app/actions/auth.ts` | Server Actions `loginAction`, `registerAction`, `logoutAction`; revalidate the root layout |
 | `frontend/app/actions/games.ts` | moderator Server Actions for game writes; re-check the role and revalidate the catalog |
+| `frontend/lib/session.ts` | HttpOnly cookies `ml_access`/`ml_refresh`/`ml_user`: set, clear, read the current user, and replace an expired access token |
+| `frontend/lib/reviews-api.ts` | server-side client for `POST /api/games/<slug>/reviews/`, `PATCH`/`DELETE /api/reviews/<id>/`, replies (`POST /api/reviews/<id>/replies/`, `PATCH`/`DELETE /api/replies/<id>/`), and stamps (`POST /api/reviews/<id>/stamps/`, `DELETE /api/reviews/<id>/stamps/<stamp_id>/`); `ReviewApiError` with per-field errors |
+| `frontend/lib/review-form.ts` | `ReviewFormState`/`ReviewFieldErrors` and `ReplyFormState`/`ReplyFieldErrors` shared with the review actions, the reply length limit, plus the Russian plural helper `formatReviewCount` |
+| `frontend/lib/review-format.ts` | shared date formatter for review and reply cards |
+| `frontend/app/actions/auth.ts` | Server Actions `loginAction`, `registerAction`, `logoutAction`; revalidate the root layout |
+| `frontend/app/actions/reviews.ts` | Server Actions `createReviewAction`, `updateReviewAction`, `deleteReviewAction`, `createReplyAction`, `updateReplyAction`, `deleteReplyAction`, `addStampAction`, `removeStampAction`: validate the form, refresh an expired access token once, revalidate the game page |
 | `frontend/proxy.ts` | Next 16 proxy: refreshes the access token before rendering and clears the session when the refresh token is rejected |
 | `frontend/app/layout.tsx` | root layout: header with the logo and `AuthStatus` inside `<Suspense>` |
 | `frontend/app/page.tsx` | static catalog shell: the «Каталог игр» heading + search box on the right; results, search, and sidebar stream inside separate `<Suspense>` boundaries |
@@ -161,9 +175,17 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/CatalogSearch.tsx` | search box in the header: input and magnifier button are bound to the filter form (`form={FILTER_FORM_ID}`), plus a skeleton |
 | `frontend/components/CatalogResults.tsx` | filtered request, sorting, pagination, "empty" / "no such page" / "invalid filter" / "API unavailable" states |
 | `frontend/components/GameCard.tsx` | catalog grid card (`next/image`, age-rating badge, title, genres, year, developer) |
-| `frontend/components/GameMeta.tsx` | compact game metadata: stars, last update, current players, Steam link |
+| `frontend/components/GameMeta.tsx` | compact game metadata: site review rating linked to `#reviews`, last update, current players, Steam link |
 | `frontend/components/StarRating.tsx` | five-star fractional rating with an accessible label |
 | `frontend/components/GameMiniCard.tsx` | compact card for related and recommended games |
+| `frontend/components/reviews/ReviewSection.tsx` | server section «Рецензии»: sign-in hint or the review form, the review list, the stamp catalog, and the summary |
+| `frontend/components/reviews/ReviewForm.tsx` | client create/edit form (`useActionState` + review Server Actions); the star rating is mandatory |
+| `frontend/components/reviews/StarInput.tsx` | client 1–5 star radio picker with keyboard support and a hidden `rating` field |
+| `frontend/components/reviews/ReviewCard.tsx` | one review (author, date, stars, text, stamp chips, replies); the owner can edit or delete it, any signed-in user can reply or stamp |
+| `frontend/components/reviews/ReplyForm.tsx` | client create/edit reply form (`useActionState` + reply Server Actions) |
+| `frontend/components/reviews/ReplyItem.tsx` | one reply (author, date, text); the author can edit or delete it |
+| `frontend/components/reviews/StampPalette.tsx` | client «Добавить штамп» button with the public catalog; adds one installation, guests get a sign-in hint |
+| `frontend/components/reviews/ReviewSummary.tsx` | average rating and static 5→1 star count bars |
 | `frontend/components/CatalogSkeleton.tsx` | catalog skeleton with `CATALOG_PAGE_SIZE` cards |
 | `frontend/components/auth/AuthStatus.tsx` | server part of the header: reads the session cookie, renders the user and logout, or `AuthMenu`; adds the moderator badge and panel link |
 | `frontend/components/RoleBadge.tsx` | «Модератор» badge next to the username |
@@ -177,7 +199,7 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/auth/AuthMenu.tsx` | client popover with the «Войти» button that switches between login and registration |
 | `frontend/components/auth/LoginForm.tsx` | client login form (`useActionState` + `loginAction`) |
 | `frontend/components/auth/RegisterForm.tsx` | client registration form (`useActionState` + `registerAction`) |
-| `frontend/app/games/[slug]/page.tsx` | game detail page: cover with the age-rating badge, `GameMeta`, description, related and recommended sections; `ApiError(404)` → `notFound()` |
+| `frontend/app/games/[slug]/page.tsx` | game detail page: cover with the age-rating badge, `GameMeta`, description, related and recommended sections, and `ReviewSection`; `ApiError(404)` → `notFound()` |
 | `frontend/app/error.tsx` | client error boundary |
 | `frontend/app/not-found.tsx` | 404 page |
 | `frontend/next.config.ts` | `cacheComponents`, `partialPrefetching`, `images.remotePatterns` derived from `API_URL` |
@@ -187,6 +209,16 @@ External HTTP is mocked in tests. There are no frontend tests.
 ```
 GET /api/games/?page=N   -> { count, next, previous, results: [Game] }
 GET /api/games/<slug>/   -> Game
+GET /api/games/<slug>/reviews/ -> { count, next, previous, results: [Review] }
+POST /api/games/<slug>/reviews/ -> 201 Review       (authenticated)
+PATCH /api/reviews/<id>/  -> 200 Review              (author only)
+DELETE /api/reviews/<id>/ -> 204                     (author only)
+POST /api/reviews/<id>/replies/ -> 201 Reply         (authenticated)
+PATCH /api/replies/<id>/  -> 200 Reply               (author only)
+DELETE /api/replies/<id>/ -> 204                     (author only)
+GET /api/stamps/         -> { count, next, previous, results: [Stamp] }
+POST /api/reviews/<id>/stamps/ -> 201 StampSummary   (authenticated)
+DELETE /api/reviews/<id>/stamps/<stamp_id>/ -> 204    (authenticated)
 GET /api/genres/         -> { count, next, previous, results: [Genre] }
 GET /api/developers/     -> { count, next, previous, results: [Developer] }
 ```
@@ -235,7 +267,12 @@ GET /api/games/?genres=rpg&genres=action&developer=fromsoftware
 
 `Game`: `id, title, slug, release_year, developer {id,name,slug},
 genres [{id,name,slug}], description, age_rating, cover (absolute or relative
-URL), steam, related_games, recommended_games`.
+URL), user_rating_avg, reviews_count, steam, related_games,
+recommended_games`.
+`user_rating_avg` is the site's own average review rating rounded to one
+decimal (`null` without reviews); `reviews_count` is the number of reviews.
+Both are computed from `Review` on every request (subqueries, no N+1) and are
+separate from Steam's `steam.rating_stars`.
 `Genre` and `Developer`: `id, name, slug`.
 `GameBrief` (inside `related_games` / `recommended_games`):
 `id, title, slug, release_year, cover`.
@@ -257,6 +294,35 @@ steam: {
   genres first, then by title; the game itself is excluded.
 - Both are present in the list and in the detail response; the list computes
   them for the current page only.
+- `Review`: `id, author {id, username}, rating, text, replies, stamps,
+  created_at, updated_at`. `GET /api/games/<slug>/reviews/` is public and
+  paginated (12 per page, newest first); an unknown slug → `404`. The author is
+  exposed without email. One review per user per game (`UniqueConstraint` on
+  `game` + `author`).
+  `POST /api/games/<slug>/reviews/` requires a JWT and derives `game`/`author`
+  from the URL and the session (payload cannot spoof them); a second review for
+  the same game → `400`. `PATCH`/`DELETE /api/reviews/<id>/` are author-only;
+  another user's review is invisible (`404`, not `403`). `text` is optional,
+  up to 5000 characters.
+- `replies` — nested list of replies (oldest first), each
+  `id, author {id, username}, text, created_at, updated_at`. Any authenticated
+  user can reply via `POST /api/reviews/<id>/replies/`, including the review's
+  own author; a user can leave several replies. `text` is required, 1–2000
+  characters. `PATCH`/`DELETE /api/replies/<id>/` are author-only; another
+  user's reply is invisible (`404`). Without a JWT → `401`.
+- `stamps` — grouped installations of the stamp catalog on a review, sorted by
+  text: `[{id, emoji, text, count, by_me}]`. `count` is the number of
+  installations (the same user may install the same stamp several times);
+  `by_me` is `false` for anonymous requests. `GET /api/stamps/` is the public
+  catalog (`id, emoji, text`, paginated); it is managed in the admin and has no
+  write API. `POST /api/reviews/<id>/stamps/` with `{"stamp": <id>}` adds one
+  installation (authenticated); stamping your own review → `400`, an unknown
+  stamp → `400`, an unknown review → `404`. `DELETE
+  /api/reviews/<id>/stamps/<stamp_id>/` removes one installation of that stamp
+  by the current user (`204`); without one → `404`. Deleting a stamp in the
+  admin cascades to its installations.
+- `rating` is a required integer from 0 to 5 on create (0 is valid); values
+  outside the range → `400`. On PATCH it may be omitted (partial update).
 
 - Pagination — DRF `PageNumberPagination`, `PAGE_SIZE = 12`; the first-page link
   does not contain `?page=1`.
@@ -306,6 +372,22 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   `current_players`, `rating_stars` (Decimal, 0–5), `rating_votes`,
   `last_updated`, `refreshed_at` (`auto_now`). Filled only by the background
   refresh or the `refresh_steam` command; read-only in the admin.
+- `Review`: FK `game` (`related_name="reviews"`, `CASCADE`), FK `author`
+  (user, `related_name="reviews"`, `CASCADE`), `rating`
+  (`PositiveSmallIntegerField`, 0–5, default `0`), `text` (optional, max 5000),
+  `created_at`, `updated_at`; ordered newest first; unique per game + author.
+- `ReviewReply`: FK `review` (`related_name="replies"`, `CASCADE`), FK `author`
+  (user, `related_name="review_replies"`, `CASCADE`), `text` (required, max
+  2000), `created_at`, `updated_at`; ordered oldest first; no uniqueness (a user
+  may reply several times).
+- `Stamp`: `emoji` (max 16) and `text` (max 32, unique); ordered by `text`;
+  managed in the admin, users only attach existing stamps.
+- `ReviewStamp`: FK `review` (`related_name="stamp_marks"`, `CASCADE`), FK
+  `stamp` (`related_name="marks"`, `CASCADE`), FK `author` (user,
+  `related_name="review_stamps"`, `CASCADE`), `created_at`; no uniqueness, so
+  repeated installations are counted.
+- Game review aggregates (`user_rating_avg`, `reviews_count`) are computed on
+  read, not stored; they are shown in both the game list and the detail page.
 - `age_rating` is maintained manually: Steam does not expose ESRB/PEGI in the
   used endpoints.
 - Ordering: games by `title`, developers and genres by `name`.
@@ -314,17 +396,25 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   The slug is only generated on first save: renaming does not change it, so game
   URLs stay stable.
 - Migrations: `backend/api/migrations/` (0001 — games/developers, 0002 — genres,
-  0003 — `age_rating`, `steam_appid`, `related_games`, `SteamSnapshot`).
+  0003 — `age_rating`, `steam_appid`, `related_games`, `SteamSnapshot`,
+  0004 — `Review`, 0005 — `Review.rating`, 0006 — `ReviewReply`,
+  0007 — `Stamp`, `ReviewStamp`).
   After changing models: `manage.py makemigrations api && manage.py migrate`.
 
 ## Conventions
 
 - Server Components by default. Client components are limited to `app/error.tsx`
-  (needs `"use client"` for `reset`) and the auth UI: `AuthMenu`, `LoginForm`,
-  `RegisterForm`.
+  (needs `"use client"` for `reset`), the auth UI (`AuthMenu`, `LoginForm`,
+  `RegisterForm`), and the review UI (`ReviewForm`, `StarInput`, `ReviewCard`,
+  `ReplyForm`, `ReplyItem`, `StampPalette`).
 - Fetch catalog data only through helpers from `lib/api.ts`; auth calls go
-  through `lib/auth-api.ts`. When changing serializers, update the types in
-  `lib/api.ts` too so the TS contract does not drift.
+  through `lib/auth-api.ts`, review writes through `lib/reviews-api.ts`. When
+  changing serializers, update the types in `lib/api.ts` too so the TS contract
+  does not drift.
+- Review writes run in Server Actions (`app/actions/reviews.ts`): the access
+  token stays in an HttpOnly cookie, so the browser cannot call the API with a
+  Bearer token itself. An expired access token is refreshed once via
+  `lib/auth-api.ts` and the new token is written with `setAccessCookie`.
 - The JWT session lives in HttpOnly cookies (`ml_access`, `ml_refresh`,
   `ml_user`): tokens never reach browser JavaScript or `localStorage`. Server
   Actions in `app/actions/auth.ts` set and clear them; `proxy.ts` refreshes the

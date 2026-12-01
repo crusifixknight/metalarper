@@ -1,5 +1,8 @@
+from django.db import IntegrityError, transaction
+from django.db.models import Avg, Count, OuterRef, Subquery
+from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
-from rest_framework import status, viewsets
+from rest_framework import generics, status, viewsets
 from rest_framework.permissions import (
     SAFE_METHODS,
     AllowAny,
@@ -12,7 +15,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from . import services
 from .filters import GameFilter
-from .models import Developer, Game, Genre
+from .models import Developer, Game, Genre, Review, ReviewReply, ReviewStamp, Stamp
 from .serializers import (
     DeveloperSerializer,
     GameSerializer,
@@ -20,6 +23,10 @@ from .serializers import (
     GenreSerializer,
     LoginSerializer,
     RegisterSerializer,
+    ReplySerializer,
+    ReviewSerializer,
+    StampMarkCreateSerializer,
+    StampSerializer,
     UserSerializer,
 )
 
@@ -40,9 +47,27 @@ class GameViewSet(viewsets.ModelViewSet):
     filterset_class = GameFilter
 
     def get_queryset(self):
+        average_rating = (
+            Review.objects.filter(game=OuterRef("pk"))
+            .order_by()
+            .values("game")
+            .annotate(value=Avg("rating"))
+            .values("value")[:1]
+        )
+        reviews_total = (
+            Review.objects.filter(game=OuterRef("pk"))
+            .order_by()
+            .values("game")
+            .annotate(value=Count("pk"))
+            .values("value")[:1]
+        )
         return (
             Game.objects.select_related("developer", "steam_snapshot")
             .prefetch_related("genres", "related_games")
+            .annotate(
+                user_rating_avg=Subquery(average_rating),
+                reviews_count=Subquery(reviews_total),
+            )
             .distinct()
         )
 
@@ -128,6 +153,178 @@ class DeveloperViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = DeveloperSerializer
     permission_classes = [AllowAny]
     lookup_field = "slug"
+
+
+class StampViewSet(viewsets.ReadOnlyModelViewSet):
+    """Public stamp catalog used by the review palette."""
+
+    queryset = Stamp.objects.all()
+    serializer_class = StampSerializer
+    permission_classes = [AllowAny]
+
+
+class GameReviewListCreateView(generics.ListCreateAPIView):
+    """Reviews of one game.
+
+    Reading is public; posting requires authentication. The author and the
+    game always come from the session and the URL, never from the payload.
+    """
+
+    serializer_class = ReviewSerializer
+
+    def get_permissions(self):
+        if self.request.method == "POST":
+            return [IsAuthenticated()]
+        return [AllowAny()]
+
+    def get_game(self):
+        if not hasattr(self, "_game"):
+            self._game = get_object_or_404(Game, slug=self.kwargs["slug"])
+        return self._game
+
+    def get_queryset(self):
+        return (
+            Review.objects.filter(game=self.get_game())
+            .select_related("author")
+            .prefetch_related("replies__author", "stamp_marks__stamp")
+        )
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        game = self.get_game()
+        if Review.objects.filter(game=game, author=request.user).exists():
+            return Response(
+                {"detail": "You have already reviewed this game."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            with transaction.atomic():
+                serializer.save(game=game, author=request.user)
+        except IntegrityError:
+            # A concurrent request won the race; the unique constraint fired.
+            return Response(
+                {"detail": "You have already reviewed this game."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        headers = self.get_success_headers(serializer.data)
+        return Response(
+            serializer.data,
+            status=status.HTTP_201_CREATED,
+            headers=headers,
+        )
+
+
+class ReviewDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """Edit or delete your own review; other users' reviews are invisible."""
+
+    serializer_class = ReviewSerializer
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        return Review.objects.filter(
+            author=self.request.user,
+        ).select_related("author")
+
+
+class ReviewReplyCreateView(generics.CreateAPIView):
+    """Post a reply to a review.
+
+    Any authenticated user may reply, including the review's author. The
+    author comes from the session, the review from the URL.
+    """
+
+    serializer_class = ReplySerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_review(self):
+        if not hasattr(self, "_review"):
+            self._review = get_object_or_404(
+                Review, pk=self.kwargs["review_id"]
+            )
+        return self._review
+
+    def perform_create(self, serializer):
+        serializer.save(review=self.get_review(), author=self.request.user)
+
+
+class ReplyDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """Edit or delete your own reply; other users' replies are invisible."""
+
+    serializer_class = ReplySerializer
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        return ReviewReply.objects.filter(
+            author=self.request.user,
+        ).select_related("author")
+
+
+class ReviewStampCreateView(APIView):
+    """Attach one stamp to a review; your own review cannot be stamped.
+
+    A user may install the same stamp several times, so each request adds one
+    installation instead of toggling.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, review_id):
+        review = get_object_or_404(Review, pk=review_id)
+        if review.author_id == request.user.pk:
+            return Response(
+                {"detail": "You cannot stamp your own review."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = StampMarkCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        stamp = serializer.validated_data["stamp"]
+        ReviewStamp.objects.create(
+            review=review,
+            stamp=stamp,
+            author=request.user,
+        )
+
+        marks = ReviewStamp.objects.filter(review=review, stamp=stamp)
+        return Response(
+            {
+                "id": stamp.pk,
+                "emoji": stamp.emoji,
+                "text": stamp.text,
+                "count": marks.count(),
+                "by_me": True,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ReviewStampDeleteView(APIView):
+    """Remove one of your own stamp installations from a review."""
+
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, review_id, stamp_id):
+        review = get_object_or_404(Review, pk=review_id)
+        mark = (
+            ReviewStamp.objects.filter(
+                review=review,
+                stamp_id=stamp_id,
+                author=request.user,
+            )
+            .order_by("-created_at", "-id")
+            .first()
+        )
+        if mark is None:
+            return Response(
+                {"detail": "You have not stamped this review with that stamp."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        mark.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class RegisterView(APIView):
