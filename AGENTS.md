@@ -13,8 +13,9 @@ code so you don't waste time figuring out the structure.
 - `frontend/` — Next.js 16 (App Router, Server Components) + Tailwind CSS 4:
   the catalog with filters/search/sorting, a header auth panel
   (login/registration), game pages with Steam metadata plus related and
-  recommended games, and a moderator panel for game cards. Data is fetched
-  from the backend **server-side only**.
+  recommended games, public user profiles with favorite/recent game lists, and
+  a moderator panel for game cards. Data is fetched from the backend
+  **server-side only**.
 
 UI text in Russian, code comments - English. Frontend docs — `frontend/README.md`.
 
@@ -153,7 +154,7 @@ External HTTP is mocked in tests. There are no frontend tests.
 
 | File | Purpose |
 | --- | --- |
-| `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getGameReviews` (optional access token for stamp `by_me`), `getStamps`, `getFacets`, filter parsing, sorting, pagination, `resolveCoverUrl`; includes `SteamData`/`GameBrief`/`Review`/`ReviewReply`/`ReviewStamp`/`Stamp`, the site aggregates `user_rating_avg`/`reviews_count`, and the related/recommended fields |
+| `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getGameReviews` (optional access token for stamp `by_me`), `getStamps`, `getUserProfile`, `getFacets`, filter parsing, sorting, pagination, `resolveMediaUrl`/`resolveCoverUrl`; includes `SteamData`/`GameBrief`/`Review`/`ReviewReply`/`ReviewStamp`/`Stamp`/`UserProfile`, the site aggregates `user_rating_avg`/`reviews_count`, and the related/recommended fields |
 | `frontend/lib/auth-api.ts` | server-side client for `/api/auth/*`: `login`, `register`, `refreshSession`, `AuthApiError` with per-field errors |
 | `frontend/lib/auth-errors.ts` | maps API/DRF errors to Russian messages and builds `AuthFormState` for `useActionState` |
 | `frontend/lib/roles.ts` | server-only UI role: parses `MODERATOR_USERNAMES`, `isModerator()` |
@@ -168,6 +169,9 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/lib/review-format.ts` | shared date formatter for review and reply cards |
 | `frontend/app/actions/auth.ts` | Server Actions `loginAction`, `registerAction`, `logoutAction`; revalidate the root layout |
 | `frontend/app/actions/reviews.ts` | Server Actions `createReviewAction`, `updateReviewAction`, `deleteReviewAction`, `createReplyAction`, `updateReplyAction`, `deleteReplyAction`, `addStampAction`, `removeStampAction`: validate the form, refresh an expired access token once, revalidate the game page |
+| `frontend/lib/profiles-api.ts` | profile list client: `addProfileGame`, `removeProfileGame`, `ProfileApiError` with per-field errors |
+| `frontend/lib/profile-form.ts` | `ProfileActionResult` shared with the profile actions (avatar limits land here in the avatar stage) |
+| `frontend/app/actions/profile.ts` | Server Actions `searchProfileGamesAction` (catalog search for the picker), `addProfileGameAction`, `removeProfileGameAction`; revalidate `/users/<username>` |
 | `frontend/proxy.ts` | Next 16 proxy: refreshes the access token before rendering and clears the session when the refresh token is rejected |
 | `frontend/app/layout.tsx` | root layout: header with the logo and `AuthStatus` inside `<Suspense>` |
 | `frontend/app/page.tsx` | static catalog shell: the «Каталог игр» heading + search box on the right; results, search, and sidebar stream inside separate `<Suspense>` boundaries |
@@ -182,13 +186,13 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/reviews/ReviewSection.tsx` | server section «Рецензии»: sign-in hint or the review form, the review list, the stamp catalog, and the summary |
 | `frontend/components/reviews/ReviewForm.tsx` | client create/edit form (`useActionState` + review Server Actions); the star rating is mandatory |
 | `frontend/components/reviews/StarInput.tsx` | client 1–5 star radio picker with keyboard support and a hidden `rating` field |
-| `frontend/components/reviews/ReviewCard.tsx` | one review (author, date, stars, text, stamp chips, replies); the owner can edit or delete it, any signed-in user can reply or stamp |
+| `frontend/components/reviews/ReviewCard.tsx` | one review (author linked to the profile, date, stars, text, stamp chips, replies); the owner can edit or delete it, any signed-in user can reply or stamp |
 | `frontend/components/reviews/ReplyForm.tsx` | client create/edit reply form (`useActionState` + reply Server Actions) |
-| `frontend/components/reviews/ReplyItem.tsx` | one reply (author, date, text); the author can edit or delete it |
+| `frontend/components/reviews/ReplyItem.tsx` | one reply (author linked to the profile, date, text); the author can edit or delete it |
 | `frontend/components/reviews/StampPalette.tsx` | client «Добавить штамп» button with the public catalog; adds one installation, guests get a sign-in hint |
 | `frontend/components/reviews/ReviewSummary.tsx` | average rating and static 5→1 star count bars |
 | `frontend/components/CatalogSkeleton.tsx` | catalog skeleton with `CATALOG_PAGE_SIZE` cards |
-| `frontend/components/auth/AuthStatus.tsx` | server part of the header: reads the session cookie, renders the user and logout, or `AuthMenu`; adds the moderator badge and panel link |
+| `frontend/components/auth/AuthStatus.tsx` | server part of the header: reads the session cookie, renders the profile link and logout, or `AuthMenu`; adds the moderator badge and panel link |
 | `frontend/components/RoleBadge.tsx` | «Модератор» badge next to the username |
 | `frontend/app/moderator/layout.tsx` | moderator guard and shared panel frame (`instant = false`) |
 | `frontend/app/moderator/games/page.tsx` | game list with title/slug/developer search, create button, notices and API error states |
@@ -201,6 +205,10 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/auth/LoginForm.tsx` | client login form (`useActionState` + `loginAction`) |
 | `frontend/components/auth/RegisterForm.tsx` | client registration form (`useActionState` + `registerAction`) |
 | `frontend/app/games/[slug]/page.tsx` | game detail page: cover with the age-rating badge, `GameMeta`, description, related and recommended sections, and `ReviewSection`; `ApiError(404)` → `notFound()` |
+| `frontend/app/users/[username]/page.tsx` | public profile page: avatar or an initial placeholder, username, registration date, owner-only picker, and the favorite/recent game sections; `ApiError(404)` → `notFound()` |
+| `frontend/components/profile/ProfileGamePicker.tsx` | owner-only client search over the catalog (debounced Server Action) with «В избранное» / «Недавно играл» buttons; marks games already in a list |
+| `frontend/components/profile/ProfileGameCard.tsx` | profile game card: `GameMiniCard` plus «Убрать» for the owner |
+| `frontend/components/profile/RemoveGameButton.tsx` | client «Убрать» button calling `removeProfileGameAction` with an inline error |
 | `frontend/app/error.tsx` | client error boundary |
 | `frontend/app/not-found.tsx` | 404 page |
 | `frontend/next.config.ts` | `cacheComponents`, `partialPrefetching`, `images.remotePatterns` derived from `API_URL` |
@@ -425,16 +433,22 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
 
 - Server Components by default. Client components are limited to `app/error.tsx`
   (needs `"use client"` for `reset`), the auth UI (`AuthMenu`, `LoginForm`,
-  `RegisterForm`), and the review UI (`ReviewForm`, `StarInput`, `ReviewCard`,
-  `ReplyForm`, `ReplyItem`, `StampPalette`).
+  `RegisterForm`), the review UI (`ReviewForm`, `StarInput`, `ReviewCard`,
+  `ReplyForm`, `ReplyItem`, `StampPalette`), and the profile list controls
+  (`ProfileGamePicker`, `RemoveGameButton`).
 - Fetch catalog data only through helpers from `lib/api.ts`; auth calls go
-  through `lib/auth-api.ts`, review writes through `lib/reviews-api.ts`. When
-  changing serializers, update the types in `lib/api.ts` too so the TS contract
-  does not drift.
+  through `lib/auth-api.ts`, review writes through `lib/reviews-api.ts`, profile
+  list writes through `lib/profiles-api.ts`. When changing serializers, update
+  the types in `lib/api.ts` too so the TS contract does not drift.
 - Review writes run in Server Actions (`app/actions/reviews.ts`): the access
   token stays in an HttpOnly cookie, so the browser cannot call the API with a
   Bearer token itself. An expired access token is refreshed once via
   `lib/auth-api.ts` and the new token is written with `setAccessCookie`.
+- Profiles live at `/users/<username>` and are public; the owner is detected by
+  comparing `getCurrentUser().id` with the profile, and only then is the game
+  picker and «Убрать» rendered. List writes run in `app/actions/profile.ts` and
+  revalidate the owner's profile page, so the lists refresh after every change.
+  The picker's search is a debounced Server Action over `getGames()`.
 - The JWT session lives in HttpOnly cookies (`ml_access`, `ml_refresh`,
   `ml_user`): tokens never reach browser JavaScript or `localStorage`. Server
   Actions in `app/actions/auth.ts` set and clear them; `proxy.ts` refreshes the

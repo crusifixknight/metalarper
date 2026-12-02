@@ -23,12 +23,13 @@ export default async function AuthStatus() {
 
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-end gap-3 text-sm">
-      <span
-        className="max-w-[12rem] truncate font-medium text-gray-700 dark:text-gray-200"
+      <Link
+        href={`/users/${encodeURIComponent(user.username)}`}
+        className="max-w-[12rem] truncate font-medium text-gray-700 hover:underline dark:text-gray-200"
         title={user.username}
       >
         {user.username}
-      </span>
+      </Link>
       {moderator && <RoleBadge />}
       {moderator && (
         <Link

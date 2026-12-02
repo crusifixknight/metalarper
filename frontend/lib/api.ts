@@ -120,6 +120,19 @@ export type Review = {
   updated_at: string;
 };
 
+/** The two independent game lists of a profile. */
+export type ProfileGameKind = "favorite" | "recent";
+
+/** Public user profile returned by `/api/users/<username>/`. */
+export type UserProfile = {
+  id: number;
+  username: string;
+  date_joined: string;
+  avatar: string | null;
+  favorite_games: GameBrief[];
+  recent_games: GameBrief[];
+};
+
 export type Paginated<T> = {
   count: number;
   next: string | null;
@@ -336,6 +349,13 @@ export function getStamps(): Promise<Stamp[]> {
   return collectPages(request<Paginated<Stamp>>("/api/stamps/"));
 }
 
+/** Public profile with the favorite and recent game lists. */
+export function getUserProfile(username: string): Promise<UserProfile> {
+  return request<UserProfile>(
+    `/api/users/${encodeURIComponent(username)}/`,
+  );
+}
+
 type GamesCacheEntry = { games: Game[]; expiresAt: number };
 
 const gamesCache = new Map<string, GamesCacheEntry>();
@@ -542,15 +562,18 @@ export function parsePageParam(
   return Number.isFinite(page) && page > 0 ? page : 1;
 }
 
-/** The cover may arrive as an absolute or relative URL. */
-export function resolveCoverUrl(cover: string | null): string | null {
-  if (!cover) {
+/** Media files (covers, avatars) may arrive as absolute or relative URLs. */
+export function resolveMediaUrl(path: string | null): string | null {
+  if (!path) {
     return null;
   }
 
-  if (/^https?:\/\//i.test(cover)) {
-    return cover;
+  if (/^https?:\/\//i.test(path)) {
+    return path;
   }
 
-  return new URL(cover, `${API_URL}/`).toString();
+  return new URL(path, `${API_URL}/`).toString();
 }
+
+/** Backwards-compatible name used by game cards and detail pages. */
+export const resolveCoverUrl = resolveMediaUrl;
