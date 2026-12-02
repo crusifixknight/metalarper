@@ -1,5 +1,6 @@
+from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
-from django.db.models import Avg, Count, OuterRef, Subquery
+from django.db.models import Avg, Count, OuterRef, Prefetch, Subquery
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import generics, status, viewsets
@@ -16,13 +17,25 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from . import services
 from .filters import GameFilter
-from .models import Developer, Game, Genre, Review, ReviewReply, ReviewStamp, Stamp
+from .models import (
+    Developer,
+    Game,
+    Genre,
+    Review,
+    ReviewReply,
+    ReviewStamp,
+    Stamp,
+    UserGame,
+)
 from .serializers import (
     DeveloperSerializer,
     GameSerializer,
     GameWriteSerializer,
     GenreSerializer,
     LoginSerializer,
+    ProfileGameEntrySerializer,
+    ProfileGameSerializer,
+    ProfileSerializer,
     RegisterSerializer,
     ReplySerializer,
     ReviewSerializer,
@@ -30,6 +43,8 @@ from .serializers import (
     StampSerializer,
     UserSerializer,
 )
+
+User = get_user_model()
 
 
 class GameViewSet(viewsets.ModelViewSet):
@@ -325,6 +340,95 @@ class ReviewStampDeleteView(APIView):
             )
 
         mark.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class UserProfileView(generics.RetrieveAPIView):
+    """Public profile: username, avatar, favorite and recent games.
+
+    Only active users are reachable; email is never exposed. The lists are
+    fetched in one prefetch and split by kind in the serializer.
+    """
+
+    serializer_class = ProfileSerializer
+    permission_classes = [AllowAny]
+    lookup_field = "username"
+
+    def get_queryset(self):
+        entries = Prefetch(
+            "game_lists",
+            queryset=UserGame.objects.select_related("game").order_by(
+                "-added_at", "-id"
+            ),
+            to_attr="game_entries",
+        )
+        return User.objects.filter(is_active=True).prefetch_related(entries)
+
+
+class ProfileGameCreateView(APIView):
+    """Add a game to one of the current user's profile lists."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = ProfileGameSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        game = serializer.validated_data["game"]
+        kind = serializer.validated_data["kind"]
+
+        if UserGame.objects.filter(
+            user=request.user,
+            game=game,
+            kind=kind,
+        ).exists():
+            return Response(
+                {"detail": "Game is already in this list."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            with transaction.atomic():
+                entry = UserGame.objects.create(
+                    user=request.user,
+                    game=game,
+                    kind=kind,
+                )
+        except IntegrityError:
+            # A concurrent request won the race; the unique constraint fired.
+            return Response(
+                {"detail": "Game is already in this list."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            ProfileGameEntrySerializer(
+                entry, context={"request": request}
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ProfileGameDeleteView(APIView):
+    """Remove a game from one of the current user's lists.
+
+    Idempotent: a missing entry or an unknown game still returns 204, so the
+    frontend can use the same action for an add/remove toggle.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, kind, slug):
+        if kind not in dict(UserGame.KIND_CHOICES):
+            return Response(
+                {"detail": "Unknown game list."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        UserGame.objects.filter(
+            user=request.user,
+            kind=kind,
+            game__slug=slug,
+        ).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

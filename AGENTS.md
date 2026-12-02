@@ -110,7 +110,7 @@ cd frontend; npm run lint
 cd frontend; npm run build
 ```
 
-Automated tests exist only on the backend (`backend/api/tests.py`, 101 tests):
+Automated tests exist only on the backend (`backend/api/tests.py`, 149 tests):
 the list is public and paginated, detail by slug, `age_rating` is returned,
 unique slug generation; filters by genre/developer/year range/search, including
 `400` on an unknown slug or non-numeric year, and the `/api/genres/`,
@@ -125,7 +125,8 @@ the review list, authenticated create (including on your own review), required
 1–2000 text, author-only update/delete, `401`/`404` cases; public stamp catalog,
 authenticated stamping (repeatable), `by_me`/`count` aggregates, own-review and
 unknown-stamp rejection, removing one installation at a time, cascade on stamp
-deletion); Steam snapshot
+deletion, public user profiles without email, split/ordered game lists, add
+validation and idempotent removal); Steam snapshot
 caching with the TTL/stale flag, star calculation, and the `refresh_steam`
 command; `related_games` and genre-based `recommended_games`.
 External HTTP is mocked in tests. There are no frontend tests.
@@ -138,15 +139,15 @@ External HTTP is mocked in tests. There are no frontend tests.
 | --- | --- |
 | `backend/backend/settings.py` | settings: DRF, JWT (30 min access / 1 day refresh), pagination, SQLite, MEDIA, password validators |
 | `backend/backend/urls.py` | `/admin/`, `/api/`; media is served only when `DEBUG` |
-| `backend/api/models.py` | `Developer`, `Genre`, `Game`, `Review`, `ReviewReply`, `Stamp`, `ReviewStamp`, `SteamSnapshot` + `unique_slug()` |
-| `backend/api/serializers.py` | auth serializers (`UserSerializer`, `RegisterSerializer`, `LoginSerializer`); nested `developer`/`genres`, flat `cover`, `steam`, `related_games`, `recommended_games`, `GameBriefSerializer`; review serializers (`ReviewAuthorSerializer`, `ReviewSerializer` with nested `replies` and grouped `stamps`, `ReplySerializer`); stamp serializers (`StampSerializer`, `StampMarkCreateSerializer`) |
+| `backend/api/models.py` | `Developer`, `Genre`, `Game`, `Review`, `ReviewReply`, `Stamp`, `ReviewStamp`, `Profile`, `UserGame`, `SteamSnapshot` + `unique_slug()` |
+| `backend/api/serializers.py` | auth serializers (`UserSerializer`, `RegisterSerializer`, `LoginSerializer`); nested `developer`/`genres`, flat `cover`, `steam`, `related_games`, `recommended_games`, `GameBriefSerializer`; review serializers (`ReviewAuthorSerializer`, `ReviewSerializer` with nested `replies` and grouped `stamps`, `ReplySerializer`); stamp serializers (`StampSerializer`, `StampMarkCreateSerializer`); profile serializers (`ProfileSerializer`, `ProfileGameSerializer`, `ProfileGameEntrySerializer`) |
 | `backend/api/filters.py` | `GameFilter`: `genres`, `developer`, `year_from`, `year_to`, `search` |
-| `backend/api/views.py` | `GameViewSet` + `GenreViewSet` + `DeveloperViewSet` + `StampViewSet` (`AllowAny`, `lookup_field = "slug"` where applicable); `GameReviewListCreateView` (public review list, authenticated create), `ReviewDetailView` (author-only PATCH/DELETE), `ReviewReplyCreateView` (authenticated reply), `ReplyDetailView` (author-only PATCH/DELETE), `ReviewStampCreateView`/`ReviewStampDeleteView` (authenticated stamping, one installation per request); `RegisterView` and `LoginView` (public, issue JWTs); list/retrieve trigger background refresh and recommendations |
+| `backend/api/views.py` | `GameViewSet` + `GenreViewSet` + `DeveloperViewSet` + `StampViewSet` (`AllowAny`, `lookup_field = "slug"` where applicable); `GameReviewListCreateView` (public review list, authenticated create), `ReviewDetailView` (author-only PATCH/DELETE), `ReviewReplyCreateView` (authenticated reply), `ReplyDetailView` (author-only PATCH/DELETE), `ReviewStampCreateView`/`ReviewStampDeleteView` (authenticated stamping, one installation per request); `UserProfileView` (public profile), `ProfileGameCreateView`/`ProfileGameDeleteView` (authenticated lists); `RegisterView` and `LoginView` (public, issue JWTs); list/retrieve trigger background refresh and recommendations |
 | `backend/api/steam.py` | public Steam fetchers (no API key): current players, review summary, last news date |
 | `backend/api/services.py` | `SteamSnapshot` cache: TTL, stale-while-revalidate, background refresh, genre recommendations |
 | `backend/api/management/commands/refresh_steam.py` | cron/pre-warm command for the Steam cache (`--force`) |
-| `backend/api/urls.py` | DRF `DefaultRouter`: `games`, `genres`, `developers`, `stamps`; plus `games/<slug>/reviews/`, `reviews/<id>/`, `reviews/<id>/replies/`, `replies/<id>/`, `reviews/<id>/stamps/`, `reviews/<id>/stamps/<stamp_id>/`, `auth/register/`, `auth/login/`, `auth/refresh/` |
-| `backend/api/admin.py` | registers all models; `Stamp` is fully editable, `SteamSnapshot`, `ReviewReply` and `ReviewStamp` are read-only |
+| `backend/api/urls.py` | DRF `DefaultRouter`: `games`, `genres`, `developers`, `stamps`; plus `games/<slug>/reviews/`, `reviews/<id>/`, `reviews/<id>/replies/`, `replies/<id>/`, `reviews/<id>/stamps/`, `reviews/<id>/stamps/<stamp_id>/`, `users/<username>/`, `profile/games/`, `profile/games/<kind>/<slug>/`, `auth/register/`, `auth/login/`, `auth/refresh/` |
+| `backend/api/admin.py` | registers all models; `Stamp` and `Profile` are editable, `SteamSnapshot`, `ReviewReply`, `ReviewStamp` and `UserGame` are read-only |
 
 ### Frontend
 
@@ -219,6 +220,9 @@ DELETE /api/replies/<id>/ -> 204                     (author only)
 GET /api/stamps/         -> { count, next, previous, results: [Stamp] }
 POST /api/reviews/<id>/stamps/ -> 201 StampSummary   (authenticated)
 DELETE /api/reviews/<id>/stamps/<stamp_id>/ -> 204    (authenticated)
+GET /api/users/<username>/ -> 200 Profile           (public)
+POST /api/profile/games/ -> 201 ProfileGameEntry     (authenticated)
+DELETE /api/profile/games/<kind>/<slug>/ -> 204      (authenticated, idempotent)
 GET /api/genres/         -> { count, next, previous, results: [Genre] }
 GET /api/developers/     -> { count, next, previous, results: [Developer] }
 ```
@@ -321,6 +325,16 @@ steam: {
   /api/reviews/<id>/stamps/<stamp_id>/` removes one installation of that stamp
   by the current user (`204`); without one → `404`. Deleting a stamp in the
   admin cascades to its installations.
+- `Profile`: `id, username, date_joined, avatar, favorite_games, recent_games`.
+  `GET /api/users/<username>/` is public (active users only, no email); the
+  lists are `[GameBrief]`, newest additions first, and can be empty. `avatar`
+  is an absolute media URL or `null`.
+- `POST /api/profile/games/` with `{"game": <id>, "kind": "favorite"|"recent"}`
+  adds a game to the current user's list (authenticated); a duplicate → `400`,
+  an unknown game or kind → `400`. The same game may be in both lists.
+- `DELETE /api/profile/games/<kind>/<slug>/` removes the current user's entry
+  and is idempotent (`204` even when there is nothing to remove); an unknown
+  kind → `400`.
 - `rating` is a required integer from 0 to 5 on create (0 is valid); values
   outside the range → `400`. On PATCH it may be omitted (partial update).
 
@@ -386,6 +400,12 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   `stamp` (`related_name="marks"`, `CASCADE`), FK `author` (user,
   `related_name="review_stamps"`, `CASCADE`), `created_at`; no uniqueness, so
   repeated installations are counted.
+- `Profile`: OneToOne to user (`related_name="profile"`, `CASCADE`), `avatar`
+  (`ImageField`, `avatars/`, optional), `updated_at`; created lazily on the
+  first avatar upload (admin may also create it).
+- `UserGame`: FK `user` (`related_name="game_lists"`, `CASCADE`), FK `game`
+  (`related_name="user_lists"`, `CASCADE`), `kind` (`favorite` / `recent`),
+  `added_at`; unique per user + game + kind, ordered newest first.
 - Game review aggregates (`user_rating_avg`, `reviews_count`) are computed on
   read, not stored; they are shown in both the game list and the detail page.
 - `age_rating` is maintained manually: Steam does not expose ESRB/PEGI in the
@@ -398,7 +418,7 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
 - Migrations: `backend/api/migrations/` (0001 — games/developers, 0002 — genres,
   0003 — `age_rating`, `steam_appid`, `related_games`, `SteamSnapshot`,
   0004 — `Review`, 0005 — `Review.rating`, 0006 — `ReviewReply`,
-  0007 — `Stamp`, `ReviewStamp`).
+  0007 — `Stamp`, `ReviewStamp`, 0008 — `Profile`, `UserGame`).
   After changing models: `manage.py makemigrations api && manage.py migrate`.
 
 ## Conventions

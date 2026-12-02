@@ -4,11 +4,13 @@ from .models import (
     Developer,
     Game,
     Genre,
+    Profile,
     Review,
     ReviewReply,
     ReviewStamp,
     Stamp,
     SteamSnapshot,
+    UserGame,
 )
 
 
@@ -56,6 +58,33 @@ class StampAdmin(admin.ModelAdmin):
 
     list_display = ("emoji", "text")
     search_fields = ("text",)
+
+
+@admin.register(Profile)
+class ProfileAdmin(admin.ModelAdmin):
+    list_display = ("user", "avatar", "updated_at")
+    search_fields = ("user__username", "user__email")
+    list_select_related = ("user",)
+
+
+@admin.register(UserGame)
+class UserGameAdmin(admin.ModelAdmin):
+    """Profile lists are managed by their owners; inspection only."""
+
+    list_display = ("user", "kind", "game", "added_at")
+    list_filter = ("kind", "added_at")
+    search_fields = ("user__username", "game__title")
+    list_select_related = ("user", "game")
+    readonly_fields = ("user", "game", "kind", "added_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(Review)
