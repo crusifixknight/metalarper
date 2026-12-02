@@ -5,7 +5,7 @@
  * pass it here. Reads stay in `lib/api.ts` (`getUserProfile`).
  */
 
-import type { GameBrief, ProfileGameKind } from "./api";
+import type { GameBrief, ProfileGameKind, UserProfile } from "./api";
 import { API_URL } from "./auth-api";
 
 export type ProfileGameEntry = {
@@ -138,6 +138,30 @@ export async function removeProfileGame(
 ): Promise<void> {
   await request<null>(
     `/api/profile/games/${kind}/${encodeURIComponent(slug)}/`,
+    { method: "DELETE" },
+    access,
+  );
+}
+
+/** Uploads or replaces the avatar; returns the updated public profile. */
+export function uploadAvatar(
+  file: File,
+  access: string,
+): Promise<UserProfile> {
+  const body = new FormData();
+  body.append("avatar", file);
+
+  return request<UserProfile>(
+    "/api/profile/avatar/",
+    { method: "PATCH", body },
+    access,
+  );
+}
+
+/** Removes the avatar; returns the updated public profile. */
+export function resetAvatar(access: string): Promise<UserProfile> {
+  return request<UserProfile>(
+    "/api/profile/avatar/",
     { method: "DELETE" },
     access,
   );

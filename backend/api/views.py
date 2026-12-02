@@ -3,7 +3,9 @@ from django.db import IntegrityError, transaction
 from django.db.models import Avg, Count, OuterRef, Prefetch, Subquery
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
+from PIL import Image, UnidentifiedImageError
 from rest_framework import generics, status, viewsets
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import (
     SAFE_METHODS,
     AllowAny,
@@ -21,6 +23,7 @@ from .models import (
     Developer,
     Game,
     Genre,
+    Profile,
     Review,
     ReviewReply,
     ReviewStamp,
@@ -430,6 +433,78 @@ class ProfileGameDeleteView(APIView):
             game__slug=slug,
         ).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+AVATAR_MAX_BYTES = 5 * 1024 * 1024
+AVATAR_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
+class ProfileAvatarView(APIView):
+    """Upload, replace or reset the current user's avatar.
+
+    The profile row is created lazily on the first upload. The file is
+    validated by Pillow; the size is checked before the image is opened so a
+    huge upload is rejected cheaply.
+    """
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def _profile_response(self, request):
+        return Response(
+            ProfileSerializer(request.user, context={"request": request}).data
+        )
+
+    def patch(self, request):
+        upload = request.FILES.get("avatar")
+
+        if upload is None:
+            return Response(
+                {"avatar": ["No avatar file was provided."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if upload.size > AVATAR_MAX_BYTES:
+            return Response(
+                {"avatar": ["Avatar must be 5 MB or smaller."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if upload.content_type not in AVATAR_CONTENT_TYPES:
+            return Response(
+                {"avatar": ["Avatar must be a JPEG, PNG or WebP image."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            Image.open(upload).verify()
+        except (UnidentifiedImageError, OSError):
+            return Response(
+                {"avatar": ["The uploaded file is not a valid image."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Pillow consumes the stream while verifying.
+        upload.seek(0)
+        profile, _ = Profile.objects.get_or_create(user=request.user)
+        previous = profile.avatar
+        profile.avatar = upload
+        profile.save()
+
+        if previous and previous.name != profile.avatar.name:
+            previous.delete(save=False)
+
+        return self._profile_response(request)
+
+    def delete(self, request):
+        profile = getattr(request.user, "profile", None)
+
+        if profile is not None and profile.avatar:
+            profile.avatar.delete(save=False)
+            profile.avatar = None
+            profile.save()
+
+        return self._profile_response(request)
 
 
 class RegisterView(APIView):

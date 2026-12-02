@@ -1,3 +1,5 @@
+import io
+import os
 import shutil
 import tempfile
 from datetime import timedelta
@@ -11,6 +13,7 @@ from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from PIL import Image
 from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
@@ -1819,6 +1822,166 @@ class ProfileGameTests(APITestCase):
         self.witcher.delete()
 
         self.assertEqual(UserGame.objects.count(), 0)
+
+
+class ProfileAvatarTests(APITestCase):
+    def setUp(self):
+        self.media_root = tempfile.mkdtemp()
+        override = override_settings(MEDIA_ROOT=self.media_root)
+        override.enable()
+        self.addCleanup(override.disable)
+        self.addCleanup(shutil.rmtree, self.media_root, ignore_errors=True)
+        self.user = User.objects.create_user(
+            username="alice",
+            email="alice@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+
+    def _url(self):
+        return reverse("profile-avatar")
+
+    def _image(self, name="avatar.png", image_format="PNG", color="red"):
+        buffer = io.BytesIO()
+        Image.new("RGB", (10, 10), color).save(buffer, format=image_format)
+        buffer.seek(0)
+        content_type = {
+            "PNG": "image/png",
+            "JPEG": "image/jpeg",
+            "WEBP": "image/webp",
+            "GIF": "image/gif",
+        }[image_format]
+        return SimpleUploadedFile(name, buffer.getvalue(), content_type)
+
+    def _upload(self, file, user=None):
+        if user is None:
+            user = self.user
+        self.client.force_authenticate(user=user)
+        return self.client.patch(
+            self._url(),
+            {"avatar": file},
+            format="multipart",
+        )
+
+    def test_upload_creates_profile_and_returns_absolute_url(self):
+        response = self._upload(self._image())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["username"], "alice")
+        self.assertTrue(response.data["avatar"].startswith("http://"))
+        profile = Profile.objects.get(user=self.user)
+        self.assertTrue(profile.avatar)
+        self.assertTrue(os.path.exists(profile.avatar.path))
+
+    def test_jpeg_and_webp_are_accepted(self):
+        jpeg = self._upload(self._image("photo.jpg", "JPEG"))
+        self.assertEqual(jpeg.status_code, status.HTTP_200_OK)
+
+        webp = self._upload(self._image("photo.webp", "WEBP", "blue"))
+        self.assertEqual(webp.status_code, status.HTTP_200_OK)
+
+    def test_upload_replaces_previous_file(self):
+        self._upload(self._image())
+        profile = Profile.objects.get(user=self.user)
+        old_path = profile.avatar.path
+        old_url = profile.avatar.url
+
+        response = self._upload(self._image("new.png", color="green"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        profile.refresh_from_db()
+        self.assertNotEqual(profile.avatar.url, old_url)
+        self.assertFalse(os.path.exists(old_path))
+        self.assertTrue(os.path.exists(profile.avatar.path))
+
+    def test_gif_is_rejected(self):
+        response = self._upload(self._image("avatar.gif", "GIF"))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("avatar", response.data)
+        self.assertFalse(Profile.objects.filter(user=self.user).exists())
+
+    def test_too_large_file_is_rejected(self):
+        big = SimpleUploadedFile(
+            "big.png",
+            b"0" * (5 * 1024 * 1024 + 1),
+            content_type="image/png",
+        )
+
+        response = self._upload(big)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("avatar", response.data)
+
+    def test_corrupt_image_is_rejected(self):
+        broken = SimpleUploadedFile(
+            "broken.png",
+            b"not really an image",
+            content_type="image/png",
+        )
+
+        response = self._upload(broken)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("avatar", response.data)
+
+    def test_missing_file_returns_400(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.patch(self._url(), {}, format="multipart")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("avatar", response.data)
+
+    def test_anonymous_cannot_upload(self):
+        response = self.client.patch(
+            self._url(),
+            {"avatar": self._image()},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertFalse(Profile.objects.filter(user=self.user).exists())
+
+    def test_delete_resets_avatar_and_removes_file(self):
+        self._upload(self._image())
+        profile = Profile.objects.get(user=self.user)
+        path = profile.avatar.path
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.delete(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data["avatar"])
+        profile.refresh_from_db()
+        self.assertFalse(profile.avatar)
+        self.assertFalse(os.path.exists(path))
+
+    def test_delete_without_avatar_is_ok(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.delete(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data["avatar"])
+
+    def test_anonymous_cannot_delete(self):
+        self._upload(self._image())
+
+        self.client.force_authenticate(user=None)
+        response = self.client.delete(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertTrue(Profile.objects.get(user=self.user).avatar)
+
+    def test_avatar_is_shown_in_public_profile(self):
+        self._upload(self._image())
+
+        response = self.client.get(
+            reverse("user-profile", kwargs={"username": "alice"})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data["avatar"].startswith("http://"))
 
 
 class SteamDataTests(APITestCase):

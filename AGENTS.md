@@ -111,7 +111,7 @@ cd frontend; npm run lint
 cd frontend; npm run build
 ```
 
-Automated tests exist only on the backend (`backend/api/tests.py`, 149 tests):
+Automated tests exist only on the backend (`backend/api/tests.py`, 161 tests):
 the list is public and paginated, detail by slug, `age_rating` is returned,
 unique slug generation; filters by genre/developer/year range/search, including
 `400` on an unknown slug or non-numeric year, and the `/api/genres/`,
@@ -127,7 +127,8 @@ the review list, authenticated create (including on your own review), required
 authenticated stamping (repeatable), `by_me`/`count` aggregates, own-review and
 unknown-stamp rejection, removing one installation at a time, cascade on stamp
 deletion, public user profiles without email, split/ordered game lists, add
-validation and idempotent removal); Steam snapshot
+validation and idempotent removal, avatar upload/replace/reset with format,
+size and corrupt-file checks); Steam snapshot
 caching with the TTL/stale flag, star calculation, and the `refresh_steam`
 command; `related_games` and genre-based `recommended_games`.
 External HTTP is mocked in tests. There are no frontend tests.
@@ -147,7 +148,7 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `backend/api/steam.py` | public Steam fetchers (no API key): current players, review summary, last news date |
 | `backend/api/services.py` | `SteamSnapshot` cache: TTL, stale-while-revalidate, background refresh, genre recommendations |
 | `backend/api/management/commands/refresh_steam.py` | cron/pre-warm command for the Steam cache (`--force`) |
-| `backend/api/urls.py` | DRF `DefaultRouter`: `games`, `genres`, `developers`, `stamps`; plus `games/<slug>/reviews/`, `reviews/<id>/`, `reviews/<id>/replies/`, `replies/<id>/`, `reviews/<id>/stamps/`, `reviews/<id>/stamps/<stamp_id>/`, `users/<username>/`, `profile/games/`, `profile/games/<kind>/<slug>/`, `auth/register/`, `auth/login/`, `auth/refresh/` |
+| `backend/api/urls.py` | DRF `DefaultRouter`: `games`, `genres`, `developers`, `stamps`; plus `games/<slug>/reviews/`, `reviews/<id>/`, `reviews/<id>/replies/`, `replies/<id>/`, `reviews/<id>/stamps/`, `reviews/<id>/stamps/<stamp_id>/`, `users/<username>/`, `profile/games/`, `profile/games/<kind>/<slug>/`, `profile/avatar/`, `auth/register/`, `auth/login/`, `auth/refresh/` |
 | `backend/api/admin.py` | registers all models; `Stamp` and `Profile` are editable, `SteamSnapshot`, `ReviewReply`, `ReviewStamp` and `UserGame` are read-only |
 
 ### Frontend
@@ -169,9 +170,9 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/lib/review-format.ts` | shared date formatter for review and reply cards |
 | `frontend/app/actions/auth.ts` | Server Actions `loginAction`, `registerAction`, `logoutAction`; revalidate the root layout |
 | `frontend/app/actions/reviews.ts` | Server Actions `createReviewAction`, `updateReviewAction`, `deleteReviewAction`, `createReplyAction`, `updateReplyAction`, `deleteReplyAction`, `addStampAction`, `removeStampAction`: validate the form, refresh an expired access token once, revalidate the game page |
-| `frontend/lib/profiles-api.ts` | profile list client: `addProfileGame`, `removeProfileGame`, `ProfileApiError` with per-field errors |
-| `frontend/lib/profile-form.ts` | `ProfileActionResult` shared with the profile actions (avatar limits land here in the avatar stage) |
-| `frontend/app/actions/profile.ts` | Server Actions `searchProfileGamesAction` (catalog search for the picker), `addProfileGameAction`, `removeProfileGameAction`; revalidate `/users/<username>` |
+| `frontend/lib/profiles-api.ts` | profile client: `addProfileGame`, `removeProfileGame`, `uploadAvatar`, `resetAvatar`, `ProfileApiError` with per-field errors |
+| `frontend/lib/profile-form.ts` | `ProfileActionResult` and `AvatarFormState` shared with the profile actions, plus the avatar format/size constants used by the form and the action |
+| `frontend/app/actions/profile.ts` | Server Actions `searchProfileGamesAction` (catalog search for the picker), `addProfileGameAction`, `removeProfileGameAction`, `uploadAvatarAction`, `resetAvatarAction`; revalidate `/users/<username>` |
 | `frontend/proxy.ts` | Next 16 proxy: refreshes the access token before rendering and clears the session when the refresh token is rejected |
 | `frontend/app/layout.tsx` | root layout: header with the logo and `AuthStatus` inside `<Suspense>` |
 | `frontend/app/page.tsx` | static catalog shell: the «Каталог игр» heading + search box on the right; results, search, and sidebar stream inside separate `<Suspense>` boundaries |
@@ -205,8 +206,9 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/auth/LoginForm.tsx` | client login form (`useActionState` + `loginAction`) |
 | `frontend/components/auth/RegisterForm.tsx` | client registration form (`useActionState` + `registerAction`) |
 | `frontend/app/games/[slug]/page.tsx` | game detail page: cover with the age-rating badge, `GameMeta`, description, related and recommended sections, and `ReviewSection`; `ApiError(404)` → `notFound()` |
-| `frontend/app/users/[username]/page.tsx` | public profile page: avatar or an initial placeholder, username, registration date, owner-only picker, and the favorite/recent game sections; `ApiError(404)` → `notFound()` |
+| `frontend/app/users/[username]/page.tsx` | public profile page: avatar or an initial placeholder, username, registration date, owner-only avatar form and picker, and the favorite/recent game sections; `ApiError(404)` → `notFound()` |
 | `frontend/components/profile/ProfileGamePicker.tsx` | owner-only client search over the catalog (debounced Server Action) with «В избранное» / «Недавно играл» buttons; marks games already in a list |
+| `frontend/components/profile/AvatarForm.tsx` | owner-only client avatar upload/reset form: file input, format/size hint, upload and «Удалить» errors |
 | `frontend/components/profile/ProfileGameCard.tsx` | profile game card: `GameMiniCard` plus «Убрать» for the owner |
 | `frontend/components/profile/RemoveGameButton.tsx` | client «Убрать» button calling `removeProfileGameAction` with an inline error |
 | `frontend/app/error.tsx` | client error boundary |
@@ -231,6 +233,8 @@ DELETE /api/reviews/<id>/stamps/<stamp_id>/ -> 204    (authenticated)
 GET /api/users/<username>/ -> 200 Profile           (public)
 POST /api/profile/games/ -> 201 ProfileGameEntry     (authenticated)
 DELETE /api/profile/games/<kind>/<slug>/ -> 204      (authenticated, idempotent)
+PATCH /api/profile/avatar/ -> 200 Profile            (authenticated, multipart)
+DELETE /api/profile/avatar/ -> 200 Profile           (authenticated, resets)
 GET /api/genres/         -> { count, next, previous, results: [Genre] }
 GET /api/developers/     -> { count, next, previous, results: [Developer] }
 ```
@@ -343,6 +347,13 @@ steam: {
 - `DELETE /api/profile/games/<kind>/<slug>/` removes the current user's entry
   and is idempotent (`204` even when there is nothing to remove); an unknown
   kind → `400`.
+- `PATCH /api/profile/avatar/` with a multipart `avatar` file uploads or
+  replaces the current user's avatar (`200` with the updated profile); the row
+  is created lazily. JPEG/PNG/WebP only, up to 5 MB; a missing file, a wrong
+  type, an oversized upload or a corrupt image → `400` with an `avatar` error.
+  The previous file is removed from storage. `DELETE /api/profile/avatar/`
+  removes the file and resets `avatar` to `null` (`200`; also fine without an
+  avatar). Both require a JWT.
 - `rating` is a required integer from 0 to 5 on create (0 is valid); values
   outside the range → `400`. On PATCH it may be omitted (partial update).
 
@@ -434,8 +445,8 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
 - Server Components by default. Client components are limited to `app/error.tsx`
   (needs `"use client"` for `reset`), the auth UI (`AuthMenu`, `LoginForm`,
   `RegisterForm`), the review UI (`ReviewForm`, `StarInput`, `ReviewCard`,
-  `ReplyForm`, `ReplyItem`, `StampPalette`), and the profile list controls
-  (`ProfileGamePicker`, `RemoveGameButton`).
+  `ReplyForm`, `ReplyItem`, `StampPalette`), and the profile controls
+  (`ProfileGamePicker`, `AvatarForm`, `RemoveGameButton`).
 - Fetch catalog data only through helpers from `lib/api.ts`; auth calls go
   through `lib/auth-api.ts`, review writes through `lib/reviews-api.ts`, profile
   list writes through `lib/profiles-api.ts`. When changing serializers, update
@@ -449,6 +460,11 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   picker and «Убрать» rendered. List writes run in `app/actions/profile.ts` and
   revalidate the owner's profile page, so the lists refresh after every change.
   The picker's search is a debounced Server Action over `getGames()`.
+- Avatars go through `PATCH`/`DELETE /api/profile/avatar/` with the same
+  `withAccessToken()` path. The 5 MB / JPEG-PNG-WebP limits live in
+  `lib/profile-form.ts` and are checked in the action and again in the backend
+  (Pillow `verify()`); files are stored as-is under `MEDIA_ROOT/avatars/`, and a
+  replacement or reset deletes the previous file.
 - The JWT session lives in HttpOnly cookies (`ml_access`, `ml_refresh`,
   `ml_user`): tokens never reach browser JavaScript or `localStorage`. Server
   Actions in `app/actions/auth.ts` set and clear them; `proxy.ts` refreshes the
@@ -530,6 +546,10 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
 - Deleting a game through the API removes its M2M links and Steam snapshot but
   leaves the cover file on disk. Clean `backend/media/games/covers/` manually
   if orphaned files become a problem.
+- Avatars are stored as-is (no resize or re-encoding), so a 5 MB avatar stays
+  5 MB. Replacing or resetting an avatar deletes the previous file, but deleting
+  a user (or a `Profile` row) in the admin leaves `backend/media/avatars/`
+  orphaned — clean it manually if needed.
 - The current `db.sqlite3` is empty (0 games), and `backend/media/` does not
   exist yet — it will be created on the first cover upload. Use `/admin/` to
   populate data.

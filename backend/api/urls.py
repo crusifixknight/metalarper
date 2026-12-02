@@ -8,6 +8,7 @@ from .views import (
     GameViewSet,
     GenreViewSet,
     LoginView,
+    ProfileAvatarView,
     ProfileGameCreateView,
     ProfileGameDeleteView,
     RegisterView,
@@ -66,6 +67,11 @@ urlpatterns = router.urls + [
         "profile/games/",
         ProfileGameCreateView.as_view(),
         name="profile-games",
+    ),
+    path(
+        "profile/avatar/",
+        ProfileAvatarView.as_view(),
+        name="profile-avatar",
     ),
     path(
         "profile/games/<str:kind>/<slug:slug>/",

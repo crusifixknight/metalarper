@@ -5,6 +5,7 @@ import { Suspense } from "react";
 
 import ProfileGameCard from "@/components/profile/ProfileGameCard";
 import ProfileGamePicker from "@/components/profile/ProfileGamePicker";
+import AvatarForm from "@/components/profile/AvatarForm";
 import {
   ApiError,
   getUserProfile,
@@ -87,6 +88,8 @@ async function ProfileDetails({ params }: ProfilePageProps) {
           )}
         </div>
       </header>
+
+      {isOwner && <AvatarForm avatarUrl={avatar} username={profile.username} />}
 
       {isOwner && (
         <ProfileGamePicker

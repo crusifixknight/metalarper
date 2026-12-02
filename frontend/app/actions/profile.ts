@@ -9,11 +9,14 @@ import {
   type GameBrief,
   type ProfileGameKind,
 } from "@/lib/api";
-import type { ProfileActionResult } from "@/lib/profile-form";
+import type { AvatarFormState, ProfileActionResult } from "@/lib/profile-form";
+import { AVATAR_ACCEPT, AVATAR_MAX_BYTES } from "@/lib/profile-form";
 import {
   ProfileApiError,
   addProfileGame,
   removeProfileGame,
+  resetAvatar,
+  uploadAvatar,
 } from "@/lib/profiles-api";
 import { SessionExpiredError, withAccessToken } from "@/lib/server-access";
 import { getCurrentUser } from "@/lib/session";
@@ -145,3 +148,97 @@ export async function removeProfileGameAction(
   await revalidateOwnProfile();
   return { ok: true };
 }
+
+const AVATAR_TYPES = new Set(AVATAR_ACCEPT.split(","));
+
+/** Client-side checks repeated on the server before touching the API. */
+function avatarTypeError(file: File): string | null {
+  if (file.size === 0) {
+    return "Выберите файл с изображением.";
+  }
+
+  if (file.size > AVATAR_MAX_BYTES) {
+    return "Файл больше 5 МБ.";
+  }
+
+  if (!AVATAR_TYPES.has(file.type)) {
+    return "Поддерживаются только JPEG, PNG и WebP.";
+  }
+
+  return null;
+}
+
+function describeAvatarFailure(error: unknown): string {
+  if (error instanceof SessionExpiredError) {
+    return error.message;
+  }
+
+  if (error instanceof ProfileApiError) {
+    if (error.status === 401) {
+      return "Сессия истекла. Войдите снова.";
+    }
+
+    if (error.status === 0) {
+      return error.message;
+    }
+
+    return (
+      "Не удалось сохранить аватар. Проверьте формат (JPEG, PNG, WebP) " +
+      "и размер до 5 МБ."
+    );
+  }
+
+  return "Не удалось сохранить аватар. Попробуйте позже.";
+}
+
+/** Uploads or replaces the current user's avatar. */
+export async function uploadAvatarAction(
+  _previousState: AvatarFormState,
+  formData: FormData,
+): Promise<AvatarFormState> {
+  const value = formData.get("avatar");
+
+  if (!(value instanceof File)) {
+    return { status: "error", error: "Выберите файл с изображением." };
+  }
+
+  const typeError = avatarTypeError(value);
+
+  if (typeError) {
+    return { status: "error", error: typeError };
+  }
+
+  const user = await getCurrentUser();
+
+  if (!user) {
+    return { status: "error", error: "Войдите, чтобы изменить аватар." };
+  }
+
+  try {
+    await withAccessToken((access) => uploadAvatar(value, access));
+  } catch (error) {
+    return { status: "error", error: describeAvatarFailure(error) };
+  }
+
+  revalidatePath(`/users/${user.username}`);
+  return { status: "success" };
+}
+
+/** Removes the current user's avatar and shows the placeholder again. */
+export async function resetAvatarAction(): Promise<AvatarFormState> {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    return { status: "error", error: "Войдите, чтобы изменить аватар." };
+  }
+
+  try {
+    await withAccessToken((access) => resetAvatar(access));
+  } catch (error) {
+    return { status: "error", error: describeAvatarFailure(error) };
+  }
+
+  revalidatePath(`/users/${user.username}`);
+  return { status: "success" };
+}
+
