@@ -2,26 +2,14 @@
  * UI-level moderator role.
  *
  * The backend is the only authority on writes: it checks the Django model
- * permissions and returns `403` when they are missing. This module only
- * decides whether to show the moderator badge and the panel, so the list of
- * names stays on the server and never reaches the browser bundle.
+ * permissions and returns `403` when they are missing. The auth API exposes
+ * the resulting `is_moderator` flag, so this module only decides whether to
+ * show the moderator badge, the panel and the write controls.
  */
 
-const MODERATOR_USERNAMES = new Set(
-  (process.env.MODERATOR_USERNAMES ?? "")
-    .split(",")
-    .map((username) => username.trim().toLowerCase())
-    .filter(Boolean),
-);
+type ModeratorCandidate = { is_moderator?: boolean } | null | undefined;
 
-/** Compares a username with the comma-separated `MODERATOR_USERNAMES` list. */
-export function isModeratorUsername(username: string): boolean {
-  return MODERATOR_USERNAMES.has(username.trim().toLowerCase());
-}
-
-/** Convenience wrapper that accepts a missing user. */
-export function isModerator(
-  user: { username: string } | null | undefined,
-): boolean {
-  return Boolean(user && isModeratorUsername(user.username));
+/** Convenience wrapper that accepts a missing user or an old cookie. */
+export function isModerator(user: ModeratorCandidate): boolean {
+  return Boolean(user?.is_moderator);
 }

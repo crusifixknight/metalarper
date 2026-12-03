@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 
 import { deleteReplyAction } from "@/app/actions/reviews";
+import RoleBadge from "@/components/RoleBadge";
 import ReplyForm from "@/components/reviews/ReplyForm";
 import UserAvatar from "@/components/UserAvatar";
 import type { ReviewReply } from "@/lib/api";
@@ -56,6 +57,7 @@ export default function ReplyItem({
         >
           {reply.author.username}
         </Link>
+        {reply.author.is_moderator && <RoleBadge />}
         <span className="text-xs text-gray-500 dark:text-gray-400">
           {formatReviewDate(reply.created_at)}
         </span>

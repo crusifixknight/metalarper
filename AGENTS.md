@@ -112,7 +112,7 @@ cd frontend; npm run lint
 cd frontend; npm run build
 ```
 
-Automated tests exist only on the backend (`backend/api/tests.py`, 171 tests):
+Automated tests exist only on the backend (`backend/api/tests.py`, 175 tests):
 the list is public and paginated, detail by slug, `age_rating` is returned,
 unique slug generation; filters by genre/developer/year range/search, including
 `400` on an unknown slug or non-numeric year, and the `/api/genres/`,
@@ -161,7 +161,7 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getGameReviews` (optional access token for stamp `by_me`), `getStamps`, `getUserProfile`, `getFacets`, filter parsing, sorting, pagination, `resolveMediaUrl`/`resolveCoverUrl`; includes `SteamData`/`GameBrief`/`Review`/`ReviewReply`/`ReviewStamp`/`Stamp`/`UserProfile`, the site aggregates `user_rating_avg`/`reviews_count`, and the related/recommended fields |
 | `frontend/lib/auth-api.ts` | server-side client for `/api/auth/*`: `login`, `register`, `refreshSession`, `AuthApiError` with per-field errors |
 | `frontend/lib/auth-errors.ts` | maps API/DRF errors to Russian messages and builds `AuthFormState` for `useActionState` |
-| `frontend/lib/roles.ts` | server-only UI role: parses `MODERATOR_USERNAMES`, `isModerator()` |
+| `frontend/lib/roles.ts` | UI role helper: `isModerator()` reads the `is_moderator` flag from the auth API |
 | `frontend/lib/moderator.ts` | `requireModerator()` guard: reads the session and calls `notFound()` for non-moderators |
 | `frontend/lib/server-access.ts` | `withAccessToken()`: authenticated server requests with one access-token refresh; `SessionExpiredError` |
 | `frontend/lib/games-api.ts` | moderator write client: `createGame`, `updateGame`, `updateGameCover`, `deleteGame`, `GameApiError` |
@@ -251,7 +251,7 @@ Registration (public):
 ```
 POST /api/auth/register/
 { "username": "...", "email": "...", "password": "...", "password_confirm": "..." }
--> 201 { "user": {id, username, email}, "access": "<jwt>", "refresh": "<jwt>" }
+-> 201 { "user": {id, username, email, avatar, is_moderator}, "access": "<jwt>", "refresh": "<jwt>" }
 ```
 
 - `username` and `email` are unique (checked case-insensitively); `password` is
@@ -263,7 +263,7 @@ Login (public):
 ```
 POST /api/auth/login/
 { "username": "...", "password": "..." }
--> 200 { "user": {id, username, email}, "access": "<jwt>", "refresh": "<jwt>" }
+-> 200 { "user": {id, username, email, avatar, is_moderator}, "access": "<jwt>", "refresh": "<jwt>" }
 ```
 
 - Wrong password, unknown user and inactive account all return the same
@@ -317,7 +317,7 @@ steam: {
   genres first, then by title; the game itself is excluded.
 - Both are present in the list and in the detail response; the list computes
   them for the current page only.
-- `Review`: `id, author {id, username}, rating, text, replies, stamps,
+- `Review`: `id, author {id, username, avatar, is_moderator}, rating, text, replies, stamps,
   created_at, updated_at`. `GET /api/games/<slug>/reviews/` is public and
   paginated (12 per page, newest first); an unknown slug → `404`. The author is
   exposed without email. One review per user per game (`UniqueConstraint` on
@@ -328,7 +328,7 @@ steam: {
   another user's review is invisible (`404`, not `403`). `text` is optional,
   up to 5000 characters.
 - `replies` — nested list of replies (oldest first), each
-  `id, author {id, username}, text, created_at, updated_at`. Any authenticated
+  `id, author {id, username, avatar, is_moderator}, text, created_at, updated_at`. Any authenticated
   user can reply via `POST /api/reviews/<id>/replies/`, including the review's
   own author; a user can leave several replies. `text` is required, 1–2000
   characters. `PATCH`/`DELETE /api/replies/<id>/` are author-only; another
@@ -530,10 +530,8 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   domain for `next/image` comes from `API_URL` in `next.config.ts`, so changing
   the backend domain only requires changing the environment variable.
 - Frontend environment variables: `API_URL` (default
-  `http://127.0.0.1:8000`) and `MODERATOR_USERNAMES` (comma-separated usernames
-  that see the moderator UI; empty by default). The `NEXT_PUBLIC_` prefix is
-  not needed: requests and role checks run server-side, so no CORS is required
-  on the backend and the list never reaches the browser.
+  `http://127.0.0.1:8000`). The `NEXT_PUBLIC_` prefix is not needed: requests
+  and role checks run server-side, so no CORS is required on the backend.
 - Commit style in history: a capitalized prefix (`Feat: ...`,
   `security: ...`).
 
@@ -563,12 +561,13 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   Python dependency versions are not pinned.
 - `frontend/node_modules` is not in the repository: run `npm install` before
   working on the frontend, otherwise you get neither Next types nor docs.
-- The moderator role is UI-only in the frontend: `MODERATOR_USERNAMES` decides
-  who sees the badge/panel, while the backend checks the Django group
-  «Модераторы» (`add/change/delete_game`). A name in the list without the group
-  gets `403` on write; permissions without the name simply hide the panel.
-  The `ml_user` cookie is not signed, so the list is not a security boundary —
-  server actions repeat the guard and the API is the real protection.
+- The moderator role comes from Django permissions: the auth API exposes
+  `is_moderator` when the user has `api.change_game` (the «Модераторы» group
+  grants it; superusers have it implicitly). The flag is stored in `ml_user`
+  at login, so a group change requires signing in again to refresh the header
+  and panel; review/reply badges are computed per API request. The `ml_user`
+  cookie is not signed, so it is not a security boundary — server actions
+  repeat the guard and the API is the real protection.
 - Editing a card with a new cover takes two requests: JSON `PATCH` for the
   fields, then multipart `PATCH` only with `cover`. If the second request fails,
   the text changes are already saved; the form reports the cover error

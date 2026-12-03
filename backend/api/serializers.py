@@ -22,16 +22,29 @@ def avatar_url(user, request):
     return request.build_absolute_uri(url) if request is not None else url
 
 
+def is_moderator(user) -> bool:
+    """Whether the user may edit game cards through the API/admin.
+
+    The role is the real permission, not a separate flag: the «Модераторы»
+    group grants ``api.change_game`` and superusers have it implicitly.
+    """
+    return bool(user.is_active and user.has_perm("api.change_game"))
+
+
 class UserSerializer(serializers.ModelSerializer):
     avatar = serializers.SerializerMethodField()
+    is_moderator = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ("id", "username", "email", "avatar")
+        fields = ("id", "username", "email", "avatar", "is_moderator")
         read_only_fields = fields
 
     def get_avatar(self, obj):
         return avatar_url(obj, self.context.get("request"))
+
+    def get_is_moderator(self, obj):
+        return is_moderator(obj)
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -251,14 +264,18 @@ class ReviewAuthorSerializer(serializers.ModelSerializer):
     """Public author card: enough to render "who wrote this review"."""
 
     avatar = serializers.SerializerMethodField()
+    is_moderator = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ("id", "username", "avatar")
+        fields = ("id", "username", "avatar", "is_moderator")
         read_only_fields = fields
 
     def get_avatar(self, obj):
         return avatar_url(obj, self.context.get("request"))
+
+    def get_is_moderator(self, obj):
+        return is_moderator(obj)
 
 
 class ReplySerializer(serializers.ModelSerializer):

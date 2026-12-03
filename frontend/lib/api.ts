@@ -82,6 +82,7 @@ export type ReviewAuthor = {
   id: number;
   username: string;
   avatar: string | null;
+  is_moderator: boolean;
 };
 
 /** A reply to a review, oldest first inside a review. */

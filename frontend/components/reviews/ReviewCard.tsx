@@ -8,6 +8,7 @@ import ReplyForm from "@/components/reviews/ReplyForm";
 import ReplyItem from "@/components/reviews/ReplyItem";
 import ReviewForm from "@/components/reviews/ReviewForm";
 import StampPalette from "@/components/reviews/StampPalette";
+import RoleBadge from "@/components/RoleBadge";
 import StarRating from "@/components/StarRating";
 import UserAvatar from "@/components/UserAvatar";
 import type { Review, ReviewStamp, Stamp } from "@/lib/api";
@@ -92,6 +93,7 @@ export default function ReviewCard({
           >
             {review.author.username}
           </Link>
+          {review.author.is_moderator && <RoleBadge />}
           <span className="text-xs text-gray-500 dark:text-gray-400">
             {formatReviewDate(review.created_at)}
           </span>

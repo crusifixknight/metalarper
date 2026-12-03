@@ -16,6 +16,8 @@ export type AuthUser = {
   email: string;
   /** Absolute or relative avatar URL, or `null` for the placeholder. */
   avatar: string | null;
+  /** True when the user has the game-editing permission (moderator). */
+  is_moderator: boolean;
 };
 
 export type AuthSession = {

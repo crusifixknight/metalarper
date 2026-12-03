@@ -495,7 +495,12 @@ class ReviewListTests(APITestCase):
 
         self.assertEqual(
             review["author"],
-            {"id": self.alice.id, "username": "alice", "avatar": None},
+            {
+                "id": self.alice.id,
+                "username": "alice",
+                "avatar": None,
+                "is_moderator": False,
+            },
         )
 
     def test_author_avatar_is_exposed_when_uploaded(self):
@@ -609,7 +614,12 @@ class ReviewWriteTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(
             response.data["author"],
-            {"id": self.bob.id, "username": "bob", "avatar": None},
+            {
+                "id": self.bob.id,
+                "username": "bob",
+                "avatar": None,
+                "is_moderator": False,
+            },
         )
         review = Review.objects.get(author=self.bob, game=self.game)
         self.assertEqual(review.text, "Solid game")
@@ -974,7 +984,12 @@ class ReplyTests(APITestCase):
         )
         self.assertEqual(
             review["replies"][0]["author"],
-            {"id": self.bob.id, "username": "bob", "avatar": None},
+            {
+                "id": self.bob.id,
+                "username": "bob",
+                "avatar": None,
+                "is_moderator": False,
+            },
         )
 
     def test_reviews_without_replies_return_empty_list(self):
@@ -998,7 +1013,12 @@ class ReplyTests(APITestCase):
         self.assertEqual(response.data["text"], "I agree")
         self.assertEqual(
             response.data["author"],
-            {"id": self.bob.id, "username": "bob", "avatar": None},
+            {
+                "id": self.bob.id,
+                "username": "bob",
+                "avatar": None,
+                "is_moderator": False,
+            },
         )
         self.assertTrue(
             ReviewReply.objects.filter(
@@ -2551,6 +2571,96 @@ class ModeratorRoleTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertIn(reverse("admin:login"), response["Location"])
+
+
+class ModeratorFlagTests(APITestCase):
+    """The API exposes the moderator role for the header and comment badges."""
+
+    def setUp(self):
+        self.developer = Developer.objects.create(name="Studio")
+        self.game = Game.objects.create(
+            title="Test Game",
+            release_year=2020,
+            developer=self.developer,
+        )
+        self.group = Group.objects.get(name=MODERATOR_GROUP)
+        self.moderator = User.objects.create_user(
+            username="moderator",
+            password="Str0ng-Passw0rd!",
+        )
+        self.moderator.groups.add(self.group)
+        self.player = User.objects.create_user(
+            username="player",
+            password="Str0ng-Passw0rd!",
+        )
+        self.moderator_review = Review.objects.create(
+            game=self.game,
+            author=self.moderator,
+            text="Moderator review",
+        )
+        self.player_review = Review.objects.create(
+            game=self.game,
+            author=self.player,
+            text="Player review",
+        )
+
+    def test_login_reports_the_permission_based_role(self):
+        moderator = self.client.post(
+            reverse("auth-login"),
+            {"username": "moderator", "password": "Str0ng-Passw0rd!"},
+            format="json",
+        )
+        player = self.client.post(
+            reverse("auth-login"),
+            {"username": "player", "password": "Str0ng-Passw0rd!"},
+            format="json",
+        )
+
+        self.assertTrue(moderator.data["user"]["is_moderator"])
+        self.assertFalse(player.data["user"]["is_moderator"])
+
+    def test_superuser_is_reported_as_moderator(self):
+        root = User.objects.create_superuser(
+            username="root",
+            email="root@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+
+        response = self.client.post(
+            reverse("auth-login"),
+            {"username": root.username, "password": "Str0ng-Passw0rd!"},
+            format="json",
+        )
+
+        self.assertTrue(response.data["user"]["is_moderator"])
+
+    def test_review_author_carries_the_moderator_flag(self):
+        response = self.client.get(
+            reverse("game-reviews", kwargs={"slug": self.game.slug})
+        )
+
+        flags = {
+            item["author"]["username"]: item["author"]["is_moderator"]
+            for item in response.data["results"]
+        }
+
+        self.assertTrue(flags["moderator"])
+        self.assertFalse(flags["player"])
+
+    def test_reply_author_carries_the_moderator_flag(self):
+        self.client.force_authenticate(user=self.moderator)
+
+        response = self.client.post(
+            reverse(
+                "review-replies",
+                kwargs={"review_id": self.player_review.pk},
+            ),
+            {"text": "Moderator reply"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(response.data["author"]["is_moderator"])
 
 
 class GameWriteApiTests(APITestCase):

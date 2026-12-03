@@ -86,12 +86,14 @@ function readAuthUser(value: unknown): AuthUser | null {
     return null;
   }
 
-  // Cookies issued before the avatar moved to the auth payload have no field.
+  // Cookies issued before the avatar and the role moved to the auth payload
+  // have no such fields.
   return {
     id: record.id,
     username: record.username,
     email: record.email,
     avatar: typeof record.avatar === "string" ? record.avatar : null,
+    is_moderator: record.is_moderator === true,
   };
 }
 
