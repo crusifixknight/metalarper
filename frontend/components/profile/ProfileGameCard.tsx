@@ -4,8 +4,9 @@ import type { GameBrief, ProfileGameKind } from "@/lib/api";
 
 type ProfileGameCardProps = {
   game: GameBrief;
-  kind: ProfileGameKind;
-  /** The owner can remove a game; guests only see the list. */
+  /** Manual list name; only needed when the owner can remove the game. */
+  kind?: ProfileGameKind;
+  /** The owner can remove a game from a manual list; guests only see it. */
   canRemove: boolean;
 };
 
@@ -18,7 +19,7 @@ export default function ProfileGameCard({
   return (
     <div className="flex flex-col">
       <GameMiniCard game={game} />
-      {canRemove && <RemoveGameButton slug={game.slug} kind={kind} />}
+      {canRemove && kind && <RemoveGameButton slug={game.slug} kind={kind} />}
     </div>
   );
 }

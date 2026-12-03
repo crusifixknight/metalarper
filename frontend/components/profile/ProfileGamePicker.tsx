@@ -10,29 +10,21 @@ import {
 import {
   resolveCoverUrl,
   type GameBrief,
-  type ProfileGameKind,
 } from "@/lib/api";
 
-const KIND_LABELS: Record<ProfileGameKind, string> = {
-  favorite: "В избранное",
-  recent: "Недавно играл",
-};
-
-const KINDS: ProfileGameKind[] = ["favorite", "recent"];
+const ADD_LABEL = "В избранное";
 
 type ProfileGamePickerProps = {
   favoriteIds: number[];
-  recentIds: number[];
 };
 
 /**
- * Owner-only catalog search: finds a game by title and adds it to one of the
- * two lists. The lists themselves are updated through the Server Action and a
+ * Owner-only catalog search: finds a game by title and adds it to the manual
+ * «Избранное» list. The list itself is updated through the Server Action and a
  * route revalidation, so the picker only tracks the immediate feedback.
  */
 export default function ProfileGamePicker({
   favoriteIds,
-  recentIds,
 }: ProfileGamePickerProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<GameBrief[]>([]);
@@ -66,17 +58,17 @@ export default function ProfileGamePicker({
     };
   }, [query]);
 
-  function isAdded(gameId: number, kind: ProfileGameKind): boolean {
-    return (kind === "favorite" ? favoriteIds : recentIds).includes(gameId);
+  function isAdded(gameId: number): boolean {
+    return favoriteIds.includes(gameId);
   }
 
-  function handleAdd(game: GameBrief, kind: ProfileGameKind) {
-    const key = `${game.id}:${kind}`;
+  function handleAdd(game: GameBrief) {
+    const key = `${game.id}:favorite`;
 
     setMessage(null);
     setBusyKey(key);
     startTransition(async () => {
-      const result = await addProfileGameAction(game.id, kind);
+      const result = await addProfileGameAction(game.id, "favorite");
 
       setBusyKey(null);
 
@@ -90,9 +82,9 @@ export default function ProfileGamePicker({
 
   return (
     <section className="mt-6 rounded border border-gray-200 p-4 dark:border-gray-800">
-      <h2 className="mb-1 text-sm font-semibold">Добавить игру в списки</h2>
+      <h2 className="mb-1 text-sm font-semibold">Добавить игру в избранное</h2>
       <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">
-        Найдите игру по названию и добавьте её в избранное или в недавние.
+        Найдите игру по названию и добавьте её в избранное.
       </p>
 
       <label className="sr-only" htmlFor="profile-game-search">
@@ -125,6 +117,9 @@ export default function ProfileGamePicker({
             <ul className="divide-y divide-gray-100 dark:divide-gray-800">
               {results.map((game) => {
                 const cover = resolveCoverUrl(game.cover);
+                const key = `${game.id}:favorite`;
+                const done = isAdded(game.id);
+                const pending = busyKey === key;
 
                 return (
                   <li
@@ -153,27 +148,18 @@ export default function ProfileGamePicker({
                     </div>
 
                     <div className="flex flex-wrap gap-2">
-                      {KINDS.map((kind) => {
-                        const key = `${game.id}:${kind}`;
-                        const done = isAdded(game.id, kind);
-                        const pending = busyKey === key;
-
-                        return (
-                          <button
-                            key={kind}
-                            type="button"
-                            onClick={() => handleAdd(game, kind)}
-                            disabled={done || pending}
-                            className="rounded border border-gray-300 px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
-                          >
-                            {done
-                              ? "Добавлено"
-                              : pending
-                                ? "Добавляем…"
-                                : KIND_LABELS[kind]}
-                          </button>
-                        );
-                      })}
+                      <button
+                        type="button"
+                        onClick={() => handleAdd(game)}
+                        disabled={done || pending}
+                        className="rounded border border-gray-300 px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
+                      >
+                        {done
+                          ? "Добавлено"
+                          : pending
+                            ? "Добавляем…"
+                            : ADD_LABEL}
+                      </button>
                     </div>
                   </li>
                 );

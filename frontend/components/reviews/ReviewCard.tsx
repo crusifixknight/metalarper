@@ -3,16 +3,14 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 
-import {
-  deleteReviewAction,
-  removeStampAction,
-} from "@/app/actions/reviews";
+import { deleteReviewAction, removeStampAction } from "@/app/actions/reviews";
 import ReplyForm from "@/components/reviews/ReplyForm";
 import ReplyItem from "@/components/reviews/ReplyItem";
 import ReviewForm from "@/components/reviews/ReviewForm";
 import StampPalette from "@/components/reviews/StampPalette";
 import RoleBadge from "@/components/RoleBadge";
 import StarRating from "@/components/StarRating";
+import UserAvatar from "@/components/UserAvatar";
 import type { Review, ReviewStamp, Stamp } from "@/lib/api";
 import { formatReviewDate } from "@/lib/review-format";
 
@@ -83,7 +81,12 @@ export default function ReviewCard({
   return (
     <div className="rounded border border-gray-200 p-3 dark:border-gray-800">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-baseline gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <UserAvatar
+            username={review.author.username}
+            avatar={review.author.avatar}
+            size={28}
+          />
           <Link
             href={`/users/${encodeURIComponent(review.author.username)}`}
             className="font-semibold text-gray-900 hover:underline dark:text-gray-100"

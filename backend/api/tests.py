@@ -217,6 +217,7 @@ class RegistrationTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data["user"]["username"], "player")
         self.assertEqual(response.data["user"]["email"], "player@example.com")
+        self.assertIsNone(response.data["user"]["avatar"])
         self.assertNotIn("password", response.data["user"])
         self.assertNotIn("password_confirm", response.data["user"])
 
@@ -315,6 +316,18 @@ class LoginTests(APITestCase):
         self.assertEqual(
             int(RefreshToken(response.data["refresh"])["user_id"]),
             self.user.id,
+        )
+
+    def test_login_returns_avatar_url(self):
+        Profile.objects.create(user=self.user, avatar="avatars/player.png")
+
+        response = self.client.post(self.url, self.payload, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(
+            response.data["user"]["avatar"].endswith(
+                "media/avatars/player.png"
+            )
         )
 
     def test_wrong_password_returns_401(self):
@@ -485,8 +498,23 @@ class ReviewListTests(APITestCase):
             {
                 "id": self.alice.id,
                 "username": "alice",
+                "avatar": None,
                 "is_moderator": False,
             },
+        )
+
+    def test_author_avatar_is_exposed_when_uploaded(self):
+        Profile.objects.create(user=self.alice, avatar="avatars/alice.png")
+
+        response = self.client.get(self._url())
+        review = next(
+            item
+            for item in response.data["results"]
+            if item["author"]["username"] == "alice"
+        )
+
+        self.assertTrue(
+            review["author"]["avatar"].endswith("media/avatars/alice.png")
         )
 
     def test_unknown_game_returns_404(self):
@@ -589,6 +617,7 @@ class ReviewWriteTests(APITestCase):
             {
                 "id": self.bob.id,
                 "username": "bob",
+                "avatar": None,
                 "is_moderator": False,
             },
         )
@@ -958,6 +987,7 @@ class ReplyTests(APITestCase):
             {
                 "id": self.bob.id,
                 "username": "bob",
+                "avatar": None,
                 "is_moderator": False,
             },
         )
@@ -986,6 +1016,7 @@ class ReplyTests(APITestCase):
             {
                 "id": self.bob.id,
                 "username": "bob",
+                "avatar": None,
                 "is_moderator": False,
             },
         )
@@ -1479,10 +1510,10 @@ class ProfileViewTests(APITestCase):
             game=self.cyberpunk,
             kind=UserGame.FAVORITE,
         )
-        self.recent = UserGame.objects.create(
-            user=self.alice,
+        self.recent_review = Review.objects.create(
             game=self.new_game,
-            kind=UserGame.RECENT,
+            author=self.alice,
+            rating=5,
         )
         UserGame.objects.filter(pk=self.old_favorite.pk).update(
             added_at=timezone.now() - timedelta(hours=2)
@@ -1502,6 +1533,7 @@ class ProfileViewTests(APITestCase):
         self.assertEqual(response.data["username"], "alice")
         self.assertNotIn("email", response.data)
         self.assertIsNone(response.data["avatar"])
+        self.assertEqual(response.data["bio"], "")
 
     def test_lists_are_split_by_kind_and_ordered_newest_first(self):
         response = self.client.get(self._url())
@@ -1534,10 +1566,10 @@ class ProfileViewTests(APITestCase):
         self.assertEqual(response.data["recent_games"], [])
 
     def test_same_game_can_be_in_both_lists(self):
-        UserGame.objects.create(
-            user=self.alice,
+        Review.objects.create(
             game=self.witcher,
-            kind=UserGame.RECENT,
+            author=self.alice,
+            rating=4,
         )
 
         response = self.client.get(self._url())
@@ -1549,6 +1581,86 @@ class ProfileViewTests(APITestCase):
         self.assertIn(
             self.witcher.id,
             [game["id"] for game in response.data["recent_games"]],
+        )
+
+    def test_replies_do_not_count_as_recent_activity(self):
+        bob_review = Review.objects.create(
+            game=self.cyberpunk,
+            author=self.bob,
+            rating=3,
+        )
+        ReviewReply.objects.create(
+            review=bob_review,
+            author=self.alice,
+            text="Nice review!",
+        )
+
+        response = self.client.get(self._url())
+
+        self.assertEqual(
+            [game["id"] for game in response.data["recent_games"]],
+            [self.new_game.id],
+        )
+
+    def test_legacy_manual_recent_entries_are_ignored(self):
+        UserGame.objects.create(
+            user=self.alice,
+            game=self.witcher,
+            kind=UserGame.RECENT,
+        )
+
+        response = self.client.get(self._url())
+
+        self.assertEqual(
+            [game["id"] for game in response.data["recent_games"]],
+            [self.new_game.id],
+        )
+
+    def test_recent_activity_uses_the_latest_review_and_stops_at_eight(self):
+        user = User.objects.create_user(
+            username="reader",
+            email="reader@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        games = [
+            Game.objects.create(
+                title=f"Recent {index}",
+                release_year=2020,
+                developer=self.developer,
+            )
+            for index in range(10)
+        ]
+        base = timezone.now()
+
+        for index, game in enumerate(games):
+            review = Review.objects.create(
+                game=game,
+                author=user,
+                rating=3,
+            )
+            Review.objects.filter(pk=review.pk).update(
+                created_at=base - timedelta(minutes=index)
+            )
+
+        # The newest review belongs to a game that is already in the window.
+        Review.objects.filter(game=games[5], author=user).update(
+            created_at=base + timedelta(minutes=1)
+        )
+
+        response = self.client.get(self._url("reader"))
+
+        self.assertEqual(
+            [game["id"] for game in response.data["recent_games"]],
+            [
+                games[5].id,
+                games[0].id,
+                games[1].id,
+                games[2].id,
+                games[3].id,
+                games[4].id,
+                games[6].id,
+                games[7].id,
+            ],
         )
 
     def test_other_user_lists_are_not_mixed(self):
@@ -1586,6 +1698,77 @@ class ProfileViewTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertFalse(Profile.objects.filter(user=self.alice).exists())
+        self.assertEqual(response.data["bio"], "")
+
+
+class ProfileBioTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="alice",
+            email="alice@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.url = reverse("profile-detail")
+
+    def _auth(self):
+        self.client.force_authenticate(user=self.user)
+
+    def test_anonymous_cannot_update_bio(self):
+        response = self.client.patch(
+            self.url,
+            {"bio": "Hello"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_owner_can_set_bio_and_profile_row_is_created(self):
+        self._auth()
+
+        response = self.client.patch(
+            self.url,
+            {"bio": "  Играю в RPG.  "},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["bio"], "Играю в RPG.")
+        profile = Profile.objects.get(user=self.user)
+        self.assertEqual(profile.bio, "Играю в RPG.")
+
+    def test_owner_can_clear_bio(self):
+        Profile.objects.create(user=self.user, bio="Old text")
+        self._auth()
+
+        response = self.client.patch(self.url, {"bio": ""}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["bio"], "")
+        self.user.profile.refresh_from_db()
+        self.assertEqual(self.user.profile.bio, "")
+
+    def test_bio_is_limited_to_500_characters(self):
+        self._auth()
+
+        response = self.client.patch(
+            self.url,
+            {"bio": "x" * 501},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("bio", response.data)
+
+    def test_empty_payload_keeps_current_bio(self):
+        Profile.objects.create(user=self.user, bio="Keep me")
+        self._auth()
+
+        response = self.client.patch(self.url, {}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["bio"], "Keep me")
+        self.user.profile.refresh_from_db()
+        self.assertEqual(self.user.profile.bio, "Keep me")
 
 
 class ProfileGameTests(APITestCase):

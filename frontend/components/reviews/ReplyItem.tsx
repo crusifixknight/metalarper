@@ -6,6 +6,7 @@ import { useState, useTransition } from "react";
 import { deleteReplyAction } from "@/app/actions/reviews";
 import RoleBadge from "@/components/RoleBadge";
 import ReplyForm from "@/components/reviews/ReplyForm";
+import UserAvatar from "@/components/UserAvatar";
 import type { ReviewReply } from "@/lib/api";
 import { formatReviewDate } from "@/lib/review-format";
 
@@ -44,7 +45,12 @@ export default function ReplyItem({
 
   return (
     <li className="rounded border-l-2 border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-900">
-      <div className="flex flex-wrap items-baseline gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <UserAvatar
+          username={reply.author.username}
+          avatar={reply.author.avatar}
+          size={24}
+        />
         <Link
           href={`/users/${encodeURIComponent(reply.author.username)}`}
           className="text-xs font-semibold text-gray-900 hover:underline dark:text-gray-100"

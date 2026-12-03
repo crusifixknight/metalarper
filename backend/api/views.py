@@ -36,6 +36,7 @@ from .serializers import (
     GameWriteSerializer,
     GenreSerializer,
     LoginSerializer,
+    ProfileBioSerializer,
     ProfileGameEntrySerializer,
     ProfileGameSerializer,
     ProfileSerializer,
@@ -204,8 +205,8 @@ class GameReviewListCreateView(generics.ListCreateAPIView):
     def get_queryset(self):
         return (
             Review.objects.filter(game=self.get_game())
-            .select_related("author")
-            .prefetch_related("replies__author", "stamp_marks__stamp")
+            .select_related("author__profile")
+            .prefetch_related("replies__author__profile", "stamp_marks__stamp")
         )
 
     def create(self, request, *args, **kwargs):
@@ -244,7 +245,7 @@ class ReviewDetailView(generics.RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         return Review.objects.filter(
             author=self.request.user,
-        ).select_related("author")
+        ).select_related("author__profile")
 
 
 class ReviewReplyCreateView(generics.CreateAPIView):
@@ -278,7 +279,7 @@ class ReplyDetailView(generics.RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         return ReviewReply.objects.filter(
             author=self.request.user,
-        ).select_related("author")
+        ).select_related("author__profile")
 
 
 class ReviewStampCreateView(APIView):
@@ -360,9 +361,9 @@ class UserProfileView(generics.RetrieveAPIView):
     def get_queryset(self):
         entries = Prefetch(
             "game_lists",
-            queryset=UserGame.objects.select_related("game").order_by(
-                "-added_at", "-id"
-            ),
+            queryset=UserGame.objects.filter(
+                kind=UserGame.FAVORITE
+            ).select_related("game").order_by("-added_at", "-id"),
             to_attr="game_entries",
         )
         return User.objects.filter(is_active=True).prefetch_related(entries)
@@ -433,6 +434,28 @@ class ProfileGameDeleteView(APIView):
             game__slug=slug,
         ).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ProfileUpdateView(APIView):
+    """Update the current user's public profile text."""
+
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request):
+        serializer = ProfileBioSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        if "bio" in serializer.validated_data:
+            profile, _ = Profile.objects.get_or_create(user=request.user)
+            profile.bio = serializer.validated_data["bio"]
+            profile.save()
+            # Keep the request user's cached reverse relation in sync so the
+            # response shows the new value even when the row was preloaded.
+            request.user.profile = profile
+
+        return Response(
+            ProfileSerializer(request.user, context={"request": request}).data
+        )
 
 
 AVATAR_MAX_BYTES = 5 * 1024 * 1024
@@ -522,7 +545,9 @@ class RegisterView(APIView):
 
         return Response(
             {
-                "user": UserSerializer(user).data,
+                "user": UserSerializer(
+                    user, context={"request": request}
+                ).data,
                 "access": str(refresh.access_token),
                 "refresh": str(refresh),
             },
@@ -552,7 +577,9 @@ class LoginView(APIView):
 
         return Response(
             {
-                "user": UserSerializer(user).data,
+                "user": UserSerializer(
+                    user, context={"request": request}
+                ).data,
                 "access": str(refresh.access_token),
                 "refresh": str(refresh),
             }

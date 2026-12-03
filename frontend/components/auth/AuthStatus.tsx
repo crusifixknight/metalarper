@@ -3,6 +3,7 @@ import Link from "next/link";
 import { logoutAction } from "@/app/actions/auth";
 import AuthMenu from "@/components/auth/AuthMenu";
 import RoleBadge from "@/components/RoleBadge";
+import UserAvatar from "@/components/UserAvatar";
 import { isModerator } from "@/lib/roles";
 import { getCurrentUser } from "@/lib/session";
 
@@ -23,6 +24,11 @@ export default async function AuthStatus() {
 
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-end gap-3 text-sm">
+      <UserAvatar
+        username={user.username}
+        avatar={user.avatar}
+        size={32}
+      />
       <Link
         href={`/users/${encodeURIComponent(user.username)}`}
         className="max-w-[12rem] truncate font-medium text-gray-700 hover:underline dark:text-gray-200"

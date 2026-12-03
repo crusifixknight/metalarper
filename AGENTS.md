@@ -13,7 +13,8 @@ code so you don't waste time figuring out the structure.
 - `frontend/` — Next.js 16 (App Router, Server Components) + Tailwind CSS 4:
   the catalog with filters/search/sorting, a header auth panel
   (login/registration), game pages with Steam metadata plus related and
-  recommended games, public user profiles with favorite/recent game lists, and
+  recommended games, public user profiles with bio, avatar and favorite/recent
+  game lists, and
   a moderator panel for game cards. Data is fetched from the backend
   **server-side only**.
 
@@ -111,7 +112,7 @@ cd frontend; npm run lint
 cd frontend; npm run build
 ```
 
-Automated tests exist only on the backend (`backend/api/tests.py`, 161 tests):
+Automated tests exist only on the backend (`backend/api/tests.py`, 175 tests):
 the list is public and paginated, detail by slug, `age_rating` is returned,
 unique slug generation; filters by genre/developer/year range/search, including
 `400` on an unknown slug or non-numeric year, and the `/api/genres/`,
@@ -127,7 +128,9 @@ the review list, authenticated create (including on your own review), required
 authenticated stamping (repeatable), `by_me`/`count` aggregates, own-review and
 unknown-stamp rejection, removing one installation at a time, cascade on stamp
 deletion, public user profiles without email, split/ordered game lists, add
-validation and idempotent removal, avatar upload/replace/reset with format,
+validation and idempotent removal, automatic recent activity from reviews,
+bio updates with trimming and the 500-character limit,
+avatar upload/replace/reset with format,
 size and corrupt-file checks); Steam snapshot
 caching with the TTL/stale flag, star calculation, and the `refresh_steam`
 command; `related_games` and genre-based `recommended_games`.
@@ -142,13 +145,13 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `backend/backend/settings.py` | settings: DRF, JWT (30 min access / 1 day refresh), pagination, SQLite, MEDIA, password validators |
 | `backend/backend/urls.py` | `/admin/`, `/api/`; media is served only when `DEBUG` |
 | `backend/api/models.py` | `Developer`, `Genre`, `Game`, `Review`, `ReviewReply`, `Stamp`, `ReviewStamp`, `Profile`, `UserGame`, `SteamSnapshot` + `unique_slug()` |
-| `backend/api/serializers.py` | auth serializers (`UserSerializer`, `RegisterSerializer`, `LoginSerializer`); nested `developer`/`genres`, flat `cover`, `steam`, `related_games`, `recommended_games`, `GameBriefSerializer`; review serializers (`ReviewAuthorSerializer`, `ReviewSerializer` with nested `replies` and grouped `stamps`, `ReplySerializer`); stamp serializers (`StampSerializer`, `StampMarkCreateSerializer`); profile serializers (`ProfileSerializer`, `ProfileGameSerializer`, `ProfileGameEntrySerializer`) |
+| `backend/api/serializers.py` | auth serializers (`UserSerializer`, `RegisterSerializer`, `LoginSerializer`); nested `developer`/`genres`, flat `cover`, `steam`, `related_games`, `recommended_games`, `GameBriefSerializer`; review serializers (`ReviewAuthorSerializer`, `ReviewSerializer` with nested `replies` and grouped `stamps`, `ReplySerializer`); stamp serializers (`StampSerializer`, `StampMarkCreateSerializer`); profile serializers (`ProfileSerializer`, `ProfileBioSerializer`, `ProfileGameSerializer`, `ProfileGameEntrySerializer`) |
 | `backend/api/filters.py` | `GameFilter`: `genres`, `developer`, `year_from`, `year_to`, `search` |
 | `backend/api/views.py` | `GameViewSet` + `GenreViewSet` + `DeveloperViewSet` + `StampViewSet` (`AllowAny`, `lookup_field = "slug"` where applicable); `GameReviewListCreateView` (public review list, authenticated create), `ReviewDetailView` (author-only PATCH/DELETE), `ReviewReplyCreateView` (authenticated reply), `ReplyDetailView` (author-only PATCH/DELETE), `ReviewStampCreateView`/`ReviewStampDeleteView` (authenticated stamping, one installation per request); `UserProfileView` (public profile), `ProfileGameCreateView`/`ProfileGameDeleteView` (authenticated lists); `RegisterView` and `LoginView` (public, issue JWTs); list/retrieve trigger background refresh and recommendations |
 | `backend/api/steam.py` | public Steam fetchers (no API key): current players, review summary, last news date |
 | `backend/api/services.py` | `SteamSnapshot` cache: TTL, stale-while-revalidate, background refresh, genre recommendations |
 | `backend/api/management/commands/refresh_steam.py` | cron/pre-warm command for the Steam cache (`--force`) |
-| `backend/api/urls.py` | DRF `DefaultRouter`: `games`, `genres`, `developers`, `stamps`; plus `games/<slug>/reviews/`, `reviews/<id>/`, `reviews/<id>/replies/`, `replies/<id>/`, `reviews/<id>/stamps/`, `reviews/<id>/stamps/<stamp_id>/`, `users/<username>/`, `profile/games/`, `profile/games/<kind>/<slug>/`, `profile/avatar/`, `auth/register/`, `auth/login/`, `auth/refresh/` |
+| `backend/api/urls.py` | DRF `DefaultRouter`: `games`, `genres`, `developers`, `stamps`; plus `games/<slug>/reviews/`, `reviews/<id>/`, `reviews/<id>/replies/`, `replies/<id>/`, `reviews/<id>/stamps/`, `reviews/<id>/stamps/<stamp_id>/`, `users/<username>/`, `profile/`, `profile/games/`, `profile/games/<kind>/<slug>/`, `profile/avatar/`, `auth/register/`, `auth/login/`, `auth/refresh/` |
 | `backend/api/admin.py` | registers all models; `Stamp` and `Profile` are editable, `SteamSnapshot`, `ReviewReply`, `ReviewStamp` and `UserGame` are read-only |
 
 ### Frontend
@@ -164,15 +167,15 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/lib/games-api.ts` | moderator write client: `createGame`, `updateGame`, `updateGameCover`, `deleteGame`, `GameApiError` |
 | `frontend/lib/game-form.ts` | game form state, parsing/validation and Russian DRF error mapping |
 | `frontend/app/actions/games.ts` | moderator Server Actions for game writes; re-check the role and revalidate the catalog |
-| `frontend/lib/session.ts` | HttpOnly cookies `ml_access`/`ml_refresh`/`ml_user`: set, clear, read the current user, and replace an expired access token |
+| `frontend/lib/session.ts` | HttpOnly cookies `ml_access`/`ml_refresh`/`ml_user`: set, clear, read/normalize the current user, replace the display user after an avatar change, and replace an expired access token |
 | `frontend/lib/reviews-api.ts` | server-side client for `POST /api/games/<slug>/reviews/`, `PATCH`/`DELETE /api/reviews/<id>/`, replies (`POST /api/reviews/<id>/replies/`, `PATCH`/`DELETE /api/replies/<id>/`), and stamps (`POST /api/reviews/<id>/stamps/`, `DELETE /api/reviews/<id>/stamps/<stamp_id>/`); `ReviewApiError` with per-field errors |
 | `frontend/lib/review-form.ts` | `ReviewFormState`/`ReviewFieldErrors` and `ReplyFormState`/`ReplyFieldErrors` shared with the review actions, the reply length limit, plus the Russian plural helper `formatReviewCount` |
 | `frontend/lib/review-format.ts` | shared date formatter for review and reply cards |
 | `frontend/app/actions/auth.ts` | Server Actions `loginAction`, `registerAction`, `logoutAction`; revalidate the root layout |
 | `frontend/app/actions/reviews.ts` | Server Actions `createReviewAction`, `updateReviewAction`, `deleteReviewAction`, `createReplyAction`, `updateReplyAction`, `deleteReplyAction`, `addStampAction`, `removeStampAction`: validate the form, refresh an expired access token once, revalidate the game page |
-| `frontend/lib/profiles-api.ts` | profile client: `addProfileGame`, `removeProfileGame`, `uploadAvatar`, `resetAvatar`, `ProfileApiError` with per-field errors |
-| `frontend/lib/profile-form.ts` | `ProfileActionResult` and `AvatarFormState` shared with the profile actions, plus the avatar format/size constants used by the form and the action |
-| `frontend/app/actions/profile.ts` | Server Actions `searchProfileGamesAction` (catalog search for the picker), `addProfileGameAction`, `removeProfileGameAction`, `uploadAvatarAction`, `resetAvatarAction`; revalidate `/users/<username>` |
+| `frontend/lib/profiles-api.ts` | profile client: `addProfileGame`, `removeProfileGame`, `updateProfile`, `uploadAvatar`, `resetAvatar`, `ProfileApiError` with per-field errors |
+| `frontend/lib/profile-form.ts` | `ProfileActionResult`, `AvatarFormState` and `BioFormState` shared with the profile actions, plus the avatar format/size and bio length constants used by the forms and the actions |
+| `frontend/app/actions/profile.ts` | Server Actions `searchProfileGamesAction` (catalog search for the picker), `addProfileGameAction`, `removeProfileGameAction`, `updateProfileAction`, `uploadAvatarAction`, `resetAvatarAction`; revalidate `/users/<username>` and the header after avatar changes |
 | `frontend/proxy.ts` | Next 16 proxy: refreshes the access token before rendering and clears the session when the refresh token is rejected |
 | `frontend/app/layout.tsx` | root layout: header with the logo and `AuthStatus` inside `<Suspense>` |
 | `frontend/app/page.tsx` | static catalog shell: the «Каталог игр» heading + search box on the right; results, search, and sidebar stream inside separate `<Suspense>` boundaries |
@@ -193,7 +196,7 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/reviews/StampPalette.tsx` | client «Добавить штамп» button with the public catalog; adds one installation, guests get a sign-in hint |
 | `frontend/components/reviews/ReviewSummary.tsx` | average rating and static 5→1 star count bars |
 | `frontend/components/CatalogSkeleton.tsx` | catalog skeleton with `CATALOG_PAGE_SIZE` cards |
-| `frontend/components/auth/AuthStatus.tsx` | server part of the header: reads the session cookie, renders the profile link and logout, or `AuthMenu`; adds the moderator badge and panel link |
+| `frontend/components/auth/AuthStatus.tsx` | server part of the header: reads the session cookie, renders the clickable avatar, profile link and logout, or `AuthMenu`; adds the moderator badge and panel link |
 | `frontend/components/RoleBadge.tsx` | «Модератор» badge next to the username |
 | `frontend/app/moderator/layout.tsx` | moderator guard and shared panel frame (`instant = false`) |
 | `frontend/app/moderator/games/page.tsx` | game list with title/slug/developer search, create button, notices and API error states |
@@ -206,10 +209,13 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/auth/LoginForm.tsx` | client login form (`useActionState` + `loginAction`) |
 | `frontend/components/auth/RegisterForm.tsx` | client registration form (`useActionState` + `registerAction`) |
 | `frontend/app/games/[slug]/page.tsx` | game detail page: cover with the age-rating badge, `GameMeta`, description, related and recommended sections, and `ReviewSection`; `ApiError(404)` → `notFound()` |
-| `frontend/app/users/[username]/page.tsx` | public profile page: avatar or an initial placeholder, username, registration date, owner-only avatar form and picker, and the favorite/recent game sections; `ApiError(404)` → `notFound()` |
-| `frontend/components/profile/ProfileGamePicker.tsx` | owner-only client search over the catalog (debounced Server Action) with «В избранное» / «Недавно играл» buttons; marks games already in a list |
+| `frontend/app/users/[username]/page.tsx` | public profile page: avatar or an initial placeholder, username, registration date, bio, owner-only edit mode and favorites picker, and the favorite/recent game sections; `ApiError(404)` → `notFound()` |
+| `frontend/components/UserAvatar.tsx` | clickable round avatar linked to the profile: `next/image` or the first letter of the username; used in the header and next to review/reply authors |
+| `frontend/components/profile/ProfileEditor.tsx` | owner-only edit mode: toggles the avatar form and the bio editor |
+| `frontend/components/profile/BioForm.tsx` | owner-only «о себе» textarea calling `updateProfileAction` |
+| `frontend/components/profile/ProfileGamePicker.tsx` | owner-only client search over the catalog (debounced Server Action) with «В избранное»; marks games already in the manual list |
 | `frontend/components/profile/AvatarForm.tsx` | owner-only client avatar upload/reset form: file input, format/size hint, upload and «Удалить» errors |
-| `frontend/components/profile/ProfileGameCard.tsx` | profile game card: `GameMiniCard` plus «Убрать» for the owner |
+| `frontend/components/profile/ProfileGameCard.tsx` | profile game card: `GameMiniCard` plus «Убрать» for the owner of a manual list |
 | `frontend/components/profile/RemoveGameButton.tsx` | client «Убрать» button calling `removeProfileGameAction` with an inline error |
 | `frontend/app/error.tsx` | client error boundary |
 | `frontend/app/not-found.tsx` | 404 page |
@@ -231,6 +237,7 @@ GET /api/stamps/         -> { count, next, previous, results: [Stamp] }
 POST /api/reviews/<id>/stamps/ -> 201 StampSummary   (authenticated)
 DELETE /api/reviews/<id>/stamps/<stamp_id>/ -> 204    (authenticated)
 GET /api/users/<username>/ -> 200 Profile           (public)
+PATCH /api/profile/ -> 200 Profile                     (authenticated, bio)
 POST /api/profile/games/ -> 201 ProfileGameEntry     (authenticated)
 DELETE /api/profile/games/<kind>/<slug>/ -> 204      (authenticated, idempotent)
 PATCH /api/profile/avatar/ -> 200 Profile            (authenticated, multipart)
@@ -244,7 +251,7 @@ Registration (public):
 ```
 POST /api/auth/register/
 { "username": "...", "email": "...", "password": "...", "password_confirm": "..." }
--> 201 { "user": {id, username, email, is_moderator}, "access": "<jwt>", "refresh": "<jwt>" }
+-> 201 { "user": {id, username, email, avatar, is_moderator}, "access": "<jwt>", "refresh": "<jwt>" }
 ```
 
 - `username` and `email` are unique (checked case-insensitively); `password` is
@@ -256,7 +263,7 @@ Login (public):
 ```
 POST /api/auth/login/
 { "username": "...", "password": "..." }
--> 200 { "user": {id, username, email, is_moderator}, "access": "<jwt>", "refresh": "<jwt>" }
+-> 200 { "user": {id, username, email, avatar, is_moderator}, "access": "<jwt>", "refresh": "<jwt>" }
 ```
 
 - Wrong password, unknown user and inactive account all return the same
@@ -310,7 +317,7 @@ steam: {
   genres first, then by title; the game itself is excluded.
 - Both are present in the list and in the detail response; the list computes
   them for the current page only.
-- `Review`: `id, author {id, username, is_moderator}, rating, text, replies, stamps,
+- `Review`: `id, author {id, username, avatar, is_moderator}, rating, text, replies, stamps,
   created_at, updated_at`. `GET /api/games/<slug>/reviews/` is public and
   paginated (12 per page, newest first); an unknown slug → `404`. The author is
   exposed without email. One review per user per game (`UniqueConstraint` on
@@ -321,7 +328,7 @@ steam: {
   another user's review is invisible (`404`, not `403`). `text` is optional,
   up to 5000 characters.
 - `replies` — nested list of replies (oldest first), each
-  `id, author {id, username, is_moderator}, text, created_at, updated_at`. Any authenticated
+  `id, author {id, username, avatar, is_moderator}, text, created_at, updated_at`. Any authenticated
   user can reply via `POST /api/reviews/<id>/replies/`, including the review's
   own author; a user can leave several replies. `text` is required, 1–2000
   characters. `PATCH`/`DELETE /api/replies/<id>/` are author-only; another
@@ -337,13 +344,21 @@ steam: {
   /api/reviews/<id>/stamps/<stamp_id>/` removes one installation of that stamp
   by the current user (`204`); without one → `404`. Deleting a stamp in the
   admin cascades to its installations.
-- `Profile`: `id, username, date_joined, avatar, favorite_games, recent_games`.
-  `GET /api/users/<username>/` is public (active users only, no email); the
-  lists are `[GameBrief]`, newest additions first, and can be empty. `avatar`
-  is an absolute media URL or `null`.
+- `Profile`: `id, username, date_joined, avatar, bio, favorite_games, recent_games`.
+  `GET /api/users/<username>/` is public (active users only, no email).
+  `favorite_games` is the manual list, newest addition first; `recent_games`
+  is automatic, built from the user's latest reviews (newest review first, up
+  to 8 distinct games, replies ignored). Both are `[GameBrief]` and can be
+  empty. `avatar` is an absolute media URL or `null`; `bio` is plain text up to
+  500 characters.
+- `PATCH /api/profile/` with `{"bio": "..."}` updates the current user's
+  «о себе» text (authenticated, trimmed, up to 500 characters; an empty string
+  clears it). The row is created lazily and the response is the updated profile.
 - `POST /api/profile/games/` with `{"game": <id>, "kind": "favorite"|"recent"}`
-  adds a game to the current user's list (authenticated); a duplicate → `400`,
-  an unknown game or kind → `400`. The same game may be in both lists.
+  adds a game to a manual list (authenticated); a duplicate → `400`, an unknown
+  game or kind → `400`. The UI only uses `favorite`; `recent` stays for backward
+  compatibility because old rows are kept, but the automatic recent activity
+  ignores `UserGame.RECENT`.
 - `DELETE /api/profile/games/<kind>/<slug>/` removes the current user's entry
   and is idempotent (`204` even when there is nothing to remove); an unknown
   kind → `400`.
@@ -420,11 +435,14 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   `related_name="review_stamps"`, `CASCADE`), `created_at`; no uniqueness, so
   repeated installations are counted.
 - `Profile`: OneToOne to user (`related_name="profile"`, `CASCADE`), `avatar`
-  (`ImageField`, `avatars/`, optional), `updated_at`; created lazily on the
-  first avatar upload (admin may also create it).
+  (`ImageField`, `avatars/`, optional), `bio` (`TextField`, up to 500, default
+  empty), `updated_at`; created lazily on the first avatar upload or bio save
+  (admin may also create it).
 - `UserGame`: FK `user` (`related_name="game_lists"`, `CASCADE`), FK `game`
   (`related_name="user_lists"`, `CASCADE`), `kind` (`favorite` / `recent`),
-  `added_at`; unique per user + game + kind, ordered newest first.
+  `added_at`; unique per user + game + kind, ordered newest first. Only
+  `favorite` is editable in the UI now; legacy `recent` rows are kept but no
+  longer shown, because recent activity comes from reviews.
 - Game review aggregates (`user_rating_avg`, `reviews_count`) are computed on
   read, not stored; they are shown in both the game list and the detail page.
 - `age_rating` is maintained manually: Steam does not expose ESRB/PEGI in the
@@ -437,7 +455,8 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
 - Migrations: `backend/api/migrations/` (0001 — games/developers, 0002 — genres,
   0003 — `age_rating`, `steam_appid`, `related_games`, `SteamSnapshot`,
   0004 — `Review`, 0005 — `Review.rating`, 0006 — `ReviewReply`,
-  0007 — `Stamp`, `ReviewStamp`, 0008 — `Profile`, `UserGame`).
+  0007 — `Stamp`, `ReviewStamp`, 0008 — `Profile`, `UserGame`, 0009 —
+  `Profile.bio`).
   After changing models: `manage.py makemigrations api && manage.py migrate`.
 
 ## Conventions
@@ -446,7 +465,8 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   (needs `"use client"` for `reset`), the auth UI (`AuthMenu`, `LoginForm`,
   `RegisterForm`), the review UI (`ReviewForm`, `StarInput`, `ReviewCard`,
   `ReplyForm`, `ReplyItem`, `StampPalette`), and the profile controls
-  (`ProfileGamePicker`, `AvatarForm`, `RemoveGameButton`).
+  (`ProfileEditor`, `ProfileGamePicker`, `BioForm`, `AvatarForm`,
+  `RemoveGameButton`).
 - Fetch catalog data only through helpers from `lib/api.ts`; auth calls go
   through `lib/auth-api.ts`, review writes through `lib/reviews-api.ts`, profile
   list writes through `lib/profiles-api.ts`. When changing serializers, update
@@ -456,10 +476,20 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   Bearer token itself. An expired access token is refreshed once via
   `lib/auth-api.ts` and the new token is written with `setAccessCookie`.
 - Profiles live at `/users/<username>` and are public; the owner is detected by
-  comparing `getCurrentUser().id` with the profile, and only then is the game
-  picker and «Убрать» rendered. List writes run in `app/actions/profile.ts` and
-  revalidate the owner's profile page, so the lists refresh after every change.
-  The picker's search is a debounced Server Action over `getGames()`.
+  comparing `getCurrentUser().id` with the profile, and only then are the edit
+  mode, the favorites picker and «Убрать» rendered. List writes run in
+  `app/actions/profile.ts` and revalidate the owner's profile page, so the
+  lists refresh after every change. The picker's search is a debounced Server
+  Action over `getGames()`.
+- The manual «Избранное» list is the only editable game list. «Недавно играл»
+  is computed by `ProfileSerializer` from the user's latest `Review` rows (up
+  to 8 distinct games, newest review first, replies ignored); legacy
+  `UserGame` rows with `kind="recent"` are kept in the database but no longer
+  shown or edited.
+- Bio changes go through `PATCH /api/profile/` (500 characters, optional, an
+  empty string clears it) and create the `Profile` row lazily. The backend
+  keeps the request user's cached `profile` relation in sync so the response
+  contains the new text immediately.
 - Avatars go through `PATCH`/`DELETE /api/profile/avatar/` with the same
   `withAccessToken()` path. The 5 MB / JPEG-PNG-WebP limits live in
   `lib/profile-form.ts` and are checked in the action and again in the backend

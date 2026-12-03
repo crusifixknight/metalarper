@@ -5,7 +5,7 @@ import { Suspense } from "react";
 
 import ProfileGameCard from "@/components/profile/ProfileGameCard";
 import ProfileGamePicker from "@/components/profile/ProfileGamePicker";
-import AvatarForm from "@/components/profile/AvatarForm";
+import ProfileEditor from "@/components/profile/ProfileEditor";
 import {
   ApiError,
   getUserProfile,
@@ -81,6 +81,11 @@ async function ProfileDetails({ params }: ProfilePageProps) {
           <p className="mt-1 text-gray-500 dark:text-gray-400">
             На сайте с {formatJoined(profile.date_joined)}
           </p>
+          {profile.bio && (
+            <p className="mt-2 max-w-2xl whitespace-pre-line leading-relaxed text-gray-700 dark:text-gray-300">
+              {profile.bio}
+            </p>
+          )}
           {isOwner && (
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
               Это ваш профиль.
@@ -89,12 +94,17 @@ async function ProfileDetails({ params }: ProfilePageProps) {
         </div>
       </header>
 
-      {isOwner && <AvatarForm avatarUrl={avatar} username={profile.username} />}
+      {isOwner && (
+        <ProfileEditor
+          avatarUrl={avatar}
+          username={profile.username}
+          bio={profile.bio}
+        />
+      )}
 
       {isOwner && (
         <ProfileGamePicker
           favoriteIds={profile.favorite_games.map((game) => game.id)}
-          recentIds={profile.recent_games.map((game) => game.id)}
         />
       )}
 
@@ -102,7 +112,7 @@ async function ProfileDetails({ params }: ProfilePageProps) {
         title="Избранное"
         games={profile.favorite_games}
         kind="favorite"
-        isOwner={isOwner}
+        canRemove={isOwner}
         emptyText={
           isOwner
             ? "В избранном пока пусто. Добавьте игру через поиск выше."
@@ -113,12 +123,11 @@ async function ProfileDetails({ params }: ProfilePageProps) {
       <ProfileGameList
         title="Недавно играл"
         games={profile.recent_games}
-        kind="recent"
-        isOwner={isOwner}
+        canRemove={false}
         emptyText={
           isOwner
-            ? "Список недавних игр пуст. Добавьте игру через поиск выше."
-            : "Пользователь пока не добавил недавние игры."
+            ? "Здесь появятся игры, к которым вы недавно написали рецензии."
+            : "Пользователь пока не писал рецензии."
         }
       />
     </>
@@ -128,8 +137,8 @@ async function ProfileDetails({ params }: ProfilePageProps) {
 type ProfileGameListProps = {
   title: string;
   games: GameBrief[];
-  kind: ProfileGameKind;
-  isOwner: boolean;
+  kind?: ProfileGameKind;
+  canRemove: boolean;
   emptyText: string;
 };
 
@@ -137,7 +146,7 @@ function ProfileGameList({
   title,
   games,
   kind,
-  isOwner,
+  canRemove,
   emptyText,
 }: ProfileGameListProps) {
   return (
@@ -150,7 +159,7 @@ function ProfileGameList({
               key={game.id}
               game={game}
               kind={kind}
-              canRemove={isOwner}
+              canRemove={canRemove}
             />
           ))}
         </div>

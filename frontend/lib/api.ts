@@ -81,6 +81,7 @@ export type Game = {
 export type ReviewAuthor = {
   id: number;
   username: string;
+  avatar: string | null;
   is_moderator: boolean;
 };
 
@@ -130,6 +131,7 @@ export type UserProfile = {
   username: string;
   date_joined: string;
   avatar: string | null;
+  bio: string;
   favorite_games: GameBrief[];
   recent_games: GameBrief[];
 };

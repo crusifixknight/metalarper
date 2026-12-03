@@ -2,6 +2,7 @@ from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Max
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 
@@ -9,6 +10,16 @@ from . import services
 from .models import Developer, Game, Genre, Review, ReviewReply, Stamp, UserGame
 
 User = get_user_model()
+
+
+def avatar_url(user, request):
+    """Absolute (or relative) URL of the user's avatar, if any."""
+    profile = getattr(user, "profile", None)
+    if profile is None or not profile.avatar:
+        return None
+
+    url = profile.avatar.url
+    return request.build_absolute_uri(url) if request is not None else url
 
 
 def is_moderator(user) -> bool:
@@ -21,12 +32,16 @@ def is_moderator(user) -> bool:
 
 
 class UserSerializer(serializers.ModelSerializer):
+    avatar = serializers.SerializerMethodField()
     is_moderator = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ("id", "username", "email", "is_moderator")
+        fields = ("id", "username", "email", "avatar", "is_moderator")
         read_only_fields = fields
+
+    def get_avatar(self, obj):
+        return avatar_url(obj, self.context.get("request"))
 
     def get_is_moderator(self, obj):
         return is_moderator(obj)
@@ -248,12 +263,16 @@ class GameWriteSerializer(serializers.ModelSerializer):
 class ReviewAuthorSerializer(serializers.ModelSerializer):
     """Public author card: enough to render "who wrote this review"."""
 
+    avatar = serializers.SerializerMethodField()
     is_moderator = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ("id", "username", "is_moderator")
+        fields = ("id", "username", "avatar", "is_moderator")
         read_only_fields = fields
+
+    def get_avatar(self, obj):
+        return avatar_url(obj, self.context.get("request"))
 
     def get_is_moderator(self, obj):
         return is_moderator(obj)
@@ -337,10 +356,14 @@ class ReviewSerializer(serializers.ModelSerializer):
 
 
 class ProfileSerializer(serializers.ModelSerializer):
-    """Public user profile: username, avatar and the two game lists."""
+    """Public user profile: username, avatar, bio and the two game lists."""
+
+    #: How many distinct games the automatic recent-activity list shows.
+    RECENT_LIMIT = 8
 
     id = serializers.IntegerField(source="pk", read_only=True)
     avatar = serializers.SerializerMethodField()
+    bio = serializers.SerializerMethodField()
     favorite_games = serializers.SerializerMethodField()
     recent_games = serializers.SerializerMethodField()
 
@@ -351,19 +374,18 @@ class ProfileSerializer(serializers.ModelSerializer):
             "username",
             "date_joined",
             "avatar",
+            "bio",
             "favorite_games",
             "recent_games",
         )
         read_only_fields = fields
 
     def get_avatar(self, obj):
-        profile = getattr(obj, "profile", None)
-        if profile is None or not profile.avatar:
-            return None
+        return avatar_url(obj, self.context.get("request"))
 
-        url = profile.avatar.url
-        request = self.context.get("request")
-        return request.build_absolute_uri(url) if request is not None else url
+    def get_bio(self, obj):
+        profile = getattr(obj, "profile", None)
+        return profile.bio if profile is not None else ""
 
     def _games(self, obj, kind):
         entries = getattr(obj, "game_entries", None)
@@ -383,12 +405,38 @@ class ProfileSerializer(serializers.ModelSerializer):
         return self._games(obj, UserGame.FAVORITE)
 
     def get_recent_games(self, obj):
-        return self._games(obj, UserGame.RECENT)
+        """Games of the user's latest reviews, newest activity first.
+
+        Only reviews count (not replies); each game appears once, even if the
+        user reviewed it more than once in the past.
+        """
+        latest = (
+            Review.objects.filter(author=obj)
+            .values("game_id")
+            .annotate(last=Max("created_at"))
+            .order_by("-last", "-game_id")[: self.RECENT_LIMIT]
+        )
+        game_ids = [row["game_id"] for row in latest]
+        games = Game.objects.in_bulk(game_ids)
+        ordered = [games[game_id] for game_id in game_ids if game_id in games]
+        return GameBriefSerializer(
+            ordered, many=True, context=self.context
+        ).data
+
+
+class ProfileBioSerializer(serializers.Serializer):
+    """Payload for the owner's «о себе» field."""
+
+    bio = serializers.CharField(
+        max_length=500,
+        allow_blank=True,
+        required=False,
+        trim_whitespace=True,
+    )
 
 
 class ProfileGameSerializer(serializers.Serializer):
     """Payload for adding a game to one of the current user's lists."""
-
     game = serializers.PrimaryKeyRelatedField(queryset=Game.objects.all())
     kind = serializers.ChoiceField(choices=UserGame.KIND_CHOICES)
 
