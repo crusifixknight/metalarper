@@ -1490,10 +1490,10 @@ class ProfileViewTests(APITestCase):
             game=self.cyberpunk,
             kind=UserGame.FAVORITE,
         )
-        self.recent = UserGame.objects.create(
-            user=self.alice,
+        self.recent_review = Review.objects.create(
             game=self.new_game,
-            kind=UserGame.RECENT,
+            author=self.alice,
+            rating=5,
         )
         UserGame.objects.filter(pk=self.old_favorite.pk).update(
             added_at=timezone.now() - timedelta(hours=2)
@@ -1546,10 +1546,10 @@ class ProfileViewTests(APITestCase):
         self.assertEqual(response.data["recent_games"], [])
 
     def test_same_game_can_be_in_both_lists(self):
-        UserGame.objects.create(
-            user=self.alice,
+        Review.objects.create(
             game=self.witcher,
-            kind=UserGame.RECENT,
+            author=self.alice,
+            rating=4,
         )
 
         response = self.client.get(self._url())
@@ -1561,6 +1561,86 @@ class ProfileViewTests(APITestCase):
         self.assertIn(
             self.witcher.id,
             [game["id"] for game in response.data["recent_games"]],
+        )
+
+    def test_replies_do_not_count_as_recent_activity(self):
+        bob_review = Review.objects.create(
+            game=self.cyberpunk,
+            author=self.bob,
+            rating=3,
+        )
+        ReviewReply.objects.create(
+            review=bob_review,
+            author=self.alice,
+            text="Nice review!",
+        )
+
+        response = self.client.get(self._url())
+
+        self.assertEqual(
+            [game["id"] for game in response.data["recent_games"]],
+            [self.new_game.id],
+        )
+
+    def test_legacy_manual_recent_entries_are_ignored(self):
+        UserGame.objects.create(
+            user=self.alice,
+            game=self.witcher,
+            kind=UserGame.RECENT,
+        )
+
+        response = self.client.get(self._url())
+
+        self.assertEqual(
+            [game["id"] for game in response.data["recent_games"]],
+            [self.new_game.id],
+        )
+
+    def test_recent_activity_uses_the_latest_review_and_stops_at_eight(self):
+        user = User.objects.create_user(
+            username="reader",
+            email="reader@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        games = [
+            Game.objects.create(
+                title=f"Recent {index}",
+                release_year=2020,
+                developer=self.developer,
+            )
+            for index in range(10)
+        ]
+        base = timezone.now()
+
+        for index, game in enumerate(games):
+            review = Review.objects.create(
+                game=game,
+                author=user,
+                rating=3,
+            )
+            Review.objects.filter(pk=review.pk).update(
+                created_at=base - timedelta(minutes=index)
+            )
+
+        # The newest review belongs to a game that is already in the window.
+        Review.objects.filter(game=games[5], author=user).update(
+            created_at=base + timedelta(minutes=1)
+        )
+
+        response = self.client.get(self._url("reader"))
+
+        self.assertEqual(
+            [game["id"] for game in response.data["recent_games"]],
+            [
+                games[5].id,
+                games[0].id,
+                games[1].id,
+                games[2].id,
+                games[3].id,
+                games[4].id,
+                games[6].id,
+                games[7].id,
+            ],
         )
 
     def test_other_user_lists_are_not_mixed(self):

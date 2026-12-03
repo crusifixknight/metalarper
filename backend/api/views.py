@@ -361,9 +361,9 @@ class UserProfileView(generics.RetrieveAPIView):
     def get_queryset(self):
         entries = Prefetch(
             "game_lists",
-            queryset=UserGame.objects.select_related("game").order_by(
-                "-added_at", "-id"
-            ),
+            queryset=UserGame.objects.filter(
+                kind=UserGame.FAVORITE
+            ).select_related("game").order_by("-added_at", "-id"),
             to_attr="game_entries",
         )
         return User.objects.filter(is_active=True).prefetch_related(entries)

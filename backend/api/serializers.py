@@ -2,6 +2,7 @@ from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Max
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 
@@ -340,6 +341,9 @@ class ReviewSerializer(serializers.ModelSerializer):
 class ProfileSerializer(serializers.ModelSerializer):
     """Public user profile: username, avatar, bio and the two game lists."""
 
+    #: How many distinct games the automatic recent-activity list shows.
+    RECENT_LIMIT = 8
+
     id = serializers.IntegerField(source="pk", read_only=True)
     avatar = serializers.SerializerMethodField()
     bio = serializers.SerializerMethodField()
@@ -384,7 +388,23 @@ class ProfileSerializer(serializers.ModelSerializer):
         return self._games(obj, UserGame.FAVORITE)
 
     def get_recent_games(self, obj):
-        return self._games(obj, UserGame.RECENT)
+        """Games of the user's latest reviews, newest activity first.
+
+        Only reviews count (not replies); each game appears once, even if the
+        user reviewed it more than once in the past.
+        """
+        latest = (
+            Review.objects.filter(author=obj)
+            .values("game_id")
+            .annotate(last=Max("created_at"))
+            .order_by("-last", "-game_id")[: self.RECENT_LIMIT]
+        )
+        game_ids = [row["game_id"] for row in latest]
+        games = Game.objects.in_bulk(game_ids)
+        ordered = [games[game_id] for game_id in game_ids if game_id in games]
+        return GameBriefSerializer(
+            ordered, many=True, context=self.context
+        ).data
 
 
 class ProfileBioSerializer(serializers.Serializer):
