@@ -12,6 +12,14 @@ export type AvatarFormState = {
   error?: string;
 };
 
+/** Result of a bio update; rendered next to the profile editor. */
+export type BioFormState = {
+  status: "idle" | "error" | "success";
+  error?: string;
+};
+
+export const BIO_MAX_LENGTH = 500;
+
 export const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 export const AVATAR_ACCEPT = "image/jpeg,image/png,image/webp";
 

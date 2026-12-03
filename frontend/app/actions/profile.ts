@@ -9,13 +9,14 @@ import {
   type GameBrief,
   type ProfileGameKind,
 } from "@/lib/api";
-import type { AvatarFormState, ProfileActionResult } from "@/lib/profile-form";
-import { AVATAR_ACCEPT, AVATAR_MAX_BYTES } from "@/lib/profile-form";
+import type { AvatarFormState, BioFormState, ProfileActionResult } from "@/lib/profile-form";
+import { AVATAR_ACCEPT, AVATAR_MAX_BYTES, BIO_MAX_LENGTH } from "@/lib/profile-form";
 import {
   ProfileApiError,
   addProfileGame,
   removeProfileGame,
   resetAvatar,
+  updateProfile,
   uploadAvatar,
 } from "@/lib/profiles-api";
 import { SessionExpiredError, withAccessToken } from "@/lib/server-access";
@@ -147,6 +148,54 @@ export async function removeProfileGameAction(
 
   await revalidateOwnProfile();
   return { ok: true };
+}
+
+/** Saves the current user's public «о себе» text. */
+export async function updateProfileAction(
+  _previousState: BioFormState,
+  formData: FormData,
+): Promise<BioFormState> {
+  const raw = formData.get("bio");
+  const bio = typeof raw === "string" ? raw.trim() : "";
+
+  if (bio.length > BIO_MAX_LENGTH) {
+    return {
+      status: "error",
+      error: `Текст не должен превышать ${BIO_MAX_LENGTH} символов.`,
+    };
+  }
+
+  const user = await getCurrentUser();
+
+  if (!user) {
+    return { status: "error", error: "Войдите, чтобы изменить профиль." };
+  }
+
+  try {
+    await withAccessToken((access) => updateProfile(bio, access));
+  } catch (error) {
+    if (error instanceof SessionExpiredError) {
+      return { status: "error", error: error.message };
+    }
+
+    if (error instanceof ProfileApiError) {
+      if (error.status === 401) {
+        return { status: "error", error: "Сессия истекла. Войдите снова." };
+      }
+
+      if (error.status === 0) {
+        return { status: "error", error: error.message };
+      }
+    }
+
+    return {
+      status: "error",
+      error: "Не удалось сохранить профиль. Попробуйте позже.",
+    };
+  }
+
+  await revalidateOwnProfile();
+  return { status: "success" };
 }
 
 const AVATAR_TYPES = new Set(AVATAR_ACCEPT.split(","));

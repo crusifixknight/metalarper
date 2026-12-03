@@ -143,9 +143,23 @@ export async function removeProfileGame(
   );
 }
 
+/** Saves the current user's «о себе» text. */
+export function updateProfile(
+  bio: string,
+  access: string,
+): Promise<UserProfile> {
+  return request<UserProfile>(
+    "/api/profile/",
+    {
+      method: "PATCH",
+      body: JSON.stringify({ bio }),
+    },
+    access,
+  );
+}
+
 /** Uploads or replaces the avatar; returns the updated public profile. */
-export function uploadAvatar(
-  file: File,
+export function uploadAvatar(  file: File,
   access: string,
 ): Promise<UserProfile> {
   const body = new FormData();
