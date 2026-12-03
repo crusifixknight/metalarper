@@ -8,6 +8,9 @@ from .views import (
     GameViewSet,
     GenreViewSet,
     LoginView,
+    ProfileAvatarView,
+    ProfileGameCreateView,
+    ProfileGameDeleteView,
     RegisterView,
     ReplyDetailView,
     ReviewDetailView,
@@ -15,6 +18,7 @@ from .views import (
     ReviewStampCreateView,
     ReviewStampDeleteView,
     StampViewSet,
+    UserProfileView,
 )
 
 router = DefaultRouter()
@@ -53,6 +57,26 @@ urlpatterns = router.urls + [
         "reviews/<int:review_id>/stamps/<int:stamp_id>/",
         ReviewStampDeleteView.as_view(),
         name="review-stamp-detail",
+    ),
+    path(
+        "users/<str:username>/",
+        UserProfileView.as_view(),
+        name="user-profile",
+    ),
+    path(
+        "profile/games/",
+        ProfileGameCreateView.as_view(),
+        name="profile-games",
+    ),
+    path(
+        "profile/avatar/",
+        ProfileAvatarView.as_view(),
+        name="profile-avatar",
+    ),
+    path(
+        "profile/games/<str:kind>/<slug:slug>/",
+        ProfileGameDeleteView.as_view(),
+        name="profile-game-detail",
     ),
     path("auth/register/", RegisterView.as_view(), name="auth-register"),
     path("auth/login/", LoginView.as_view(), name="auth-login"),

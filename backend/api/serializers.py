@@ -6,7 +6,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 
 from . import services
-from .models import Developer, Game, Genre, Review, ReviewReply, Stamp
+from .models import Developer, Game, Genre, Review, ReviewReply, Stamp, UserGame
 
 User = get_user_model()
 
@@ -315,3 +315,71 @@ class ReviewSerializer(serializers.ModelSerializer):
             if user_id is not None and mark.author_id == user_id:
                 entry["by_me"] = True
         return sorted(grouped.values(), key=lambda item: item["text"])
+
+
+class ProfileSerializer(serializers.ModelSerializer):
+    """Public user profile: username, avatar and the two game lists."""
+
+    id = serializers.IntegerField(source="pk", read_only=True)
+    avatar = serializers.SerializerMethodField()
+    favorite_games = serializers.SerializerMethodField()
+    recent_games = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = (
+            "id",
+            "username",
+            "date_joined",
+            "avatar",
+            "favorite_games",
+            "recent_games",
+        )
+        read_only_fields = fields
+
+    def get_avatar(self, obj):
+        profile = getattr(obj, "profile", None)
+        if profile is None or not profile.avatar:
+            return None
+
+        url = profile.avatar.url
+        request = self.context.get("request")
+        return request.build_absolute_uri(url) if request is not None else url
+
+    def _games(self, obj, kind):
+        entries = getattr(obj, "game_entries", None)
+        if entries is None:
+            entries = (
+                UserGame.objects.filter(user=obj, kind=kind)
+                .select_related("game")
+                .order_by("-added_at", "-id")
+            )
+
+        games = [entry.game for entry in entries if entry.kind == kind]
+        return GameBriefSerializer(
+            games, many=True, context=self.context
+        ).data
+
+    def get_favorite_games(self, obj):
+        return self._games(obj, UserGame.FAVORITE)
+
+    def get_recent_games(self, obj):
+        return self._games(obj, UserGame.RECENT)
+
+
+class ProfileGameSerializer(serializers.Serializer):
+    """Payload for adding a game to one of the current user's lists."""
+
+    game = serializers.PrimaryKeyRelatedField(queryset=Game.objects.all())
+    kind = serializers.ChoiceField(choices=UserGame.KIND_CHOICES)
+
+
+class ProfileGameEntrySerializer(serializers.ModelSerializer):
+    """One list entry returned after adding a game."""
+
+    game = GameBriefSerializer(read_only=True)
+
+    class Meta:
+        model = UserGame
+        fields = ("id", "kind", "added_at", "game")
+        read_only_fields = fields

@@ -1,3 +1,5 @@
+import io
+import os
 import shutil
 import tempfile
 from datetime import timedelta
@@ -11,6 +13,7 @@ from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from PIL import Image
 from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
@@ -22,11 +25,13 @@ from .models import (
     Developer,
     Game,
     Genre,
+    Profile,
     Review,
     ReviewReply,
     ReviewStamp,
     Stamp,
     SteamSnapshot,
+    UserGame,
 )
 
 
@@ -1412,6 +1417,571 @@ class StampTests(APITestCase):
         self.like.delete()
 
         self.assertEqual(ReviewStamp.objects.count(), 0)
+
+
+class ProfileViewTests(APITestCase):
+    def setUp(self):
+        self.developer = Developer.objects.create(name="CD Projekt Red")
+        self.witcher = Game.objects.create(
+            title="The Witcher 3",
+            release_year=2015,
+            developer=self.developer,
+        )
+        self.cyberpunk = Game.objects.create(
+            title="Cyberpunk 2077",
+            release_year=2020,
+            developer=self.developer,
+        )
+        self.new_game = Game.objects.create(
+            title="New Game",
+            release_year=2026,
+            developer=self.developer,
+        )
+        self.alice = User.objects.create_user(
+            username="alice",
+            email="alice@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.bob = User.objects.create_user(
+            username="bob",
+            email="bob@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.empty_user = User.objects.create_user(
+            username="empty",
+            email="empty@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+
+        self.old_favorite = UserGame.objects.create(
+            user=self.alice,
+            game=self.witcher,
+            kind=UserGame.FAVORITE,
+        )
+        self.new_favorite = UserGame.objects.create(
+            user=self.alice,
+            game=self.cyberpunk,
+            kind=UserGame.FAVORITE,
+        )
+        self.recent = UserGame.objects.create(
+            user=self.alice,
+            game=self.new_game,
+            kind=UserGame.RECENT,
+        )
+        UserGame.objects.filter(pk=self.old_favorite.pk).update(
+            added_at=timezone.now() - timedelta(hours=2)
+        )
+        UserGame.objects.filter(pk=self.new_favorite.pk).update(
+            added_at=timezone.now() - timedelta(hours=1)
+        )
+
+    def _url(self, username="alice"):
+        return reverse("user-profile", kwargs={"username": username})
+
+    def test_profile_is_public_and_has_no_email(self):
+        response = self.client.get(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["id"], self.alice.id)
+        self.assertEqual(response.data["username"], "alice")
+        self.assertNotIn("email", response.data)
+        self.assertIsNone(response.data["avatar"])
+
+    def test_lists_are_split_by_kind_and_ordered_newest_first(self):
+        response = self.client.get(self._url())
+
+        self.assertEqual(
+            [game["id"] for game in response.data["favorite_games"]],
+            [self.cyberpunk.id, self.witcher.id],
+        )
+        self.assertEqual(
+            [game["id"] for game in response.data["recent_games"]],
+            [self.new_game.id],
+        )
+
+    def test_game_brief_shape(self):
+        response = self.client.get(self._url())
+
+        game = response.data["favorite_games"][0]
+
+        self.assertEqual(
+            set(game),
+            {"id", "title", "slug", "release_year", "cover"},
+        )
+        self.assertIsNone(game["cover"])
+
+    def test_user_without_lists_gets_empty_arrays(self):
+        response = self.client.get(self._url("empty"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["favorite_games"], [])
+        self.assertEqual(response.data["recent_games"], [])
+
+    def test_same_game_can_be_in_both_lists(self):
+        UserGame.objects.create(
+            user=self.alice,
+            game=self.witcher,
+            kind=UserGame.RECENT,
+        )
+
+        response = self.client.get(self._url())
+
+        self.assertIn(
+            self.witcher.id,
+            [game["id"] for game in response.data["favorite_games"]],
+        )
+        self.assertIn(
+            self.witcher.id,
+            [game["id"] for game in response.data["recent_games"]],
+        )
+
+    def test_other_user_lists_are_not_mixed(self):
+        UserGame.objects.create(
+            user=self.bob,
+            game=self.witcher,
+            kind=UserGame.FAVORITE,
+        )
+
+        response = self.client.get(self._url())
+
+        self.assertEqual(
+            [game["id"] for game in response.data["recent_games"]],
+            [self.new_game.id],
+        )
+        self.assertEqual(len(response.data["favorite_games"]), 2)
+
+    def test_unknown_user_returns_404(self):
+        response = self.client.get(self._url("no-such-user"))
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_inactive_user_returns_404(self):
+        self.alice.is_active = False
+        self.alice.save(update_fields=["is_active"])
+
+        response = self.client.get(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_profile_row_is_not_required(self):
+        self.assertFalse(Profile.objects.filter(user=self.alice).exists())
+
+        response = self.client.get(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(Profile.objects.filter(user=self.alice).exists())
+
+
+class ProfileGameTests(APITestCase):
+    def setUp(self):
+        self.developer = Developer.objects.create(name="CD Projekt Red")
+        self.witcher = Game.objects.create(
+            title="The Witcher 3",
+            release_year=2015,
+            developer=self.developer,
+        )
+        self.cyberpunk = Game.objects.create(
+            title="Cyberpunk 2077",
+            release_year=2020,
+            developer=self.developer,
+        )
+        self.alice = User.objects.create_user(
+            username="alice",
+            email="alice@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.bob = User.objects.create_user(
+            username="bob",
+            email="bob@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+
+    def _add_url(self):
+        return reverse("profile-games")
+
+    def _delete_url(self, kind, slug):
+        return reverse(
+            "profile-game-detail",
+            kwargs={"kind": kind, "slug": slug},
+        )
+
+    def _auth(self, user):
+        self.client.force_authenticate(user=user)
+
+    def test_authenticated_user_can_add_a_favorite(self):
+        self._auth(self.alice)
+
+        response = self.client.post(
+            self._add_url(),
+            {"game": self.witcher.pk, "kind": "favorite"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["kind"], "favorite")
+        self.assertEqual(response.data["game"]["slug"], self.witcher.slug)
+        self.assertTrue(
+            UserGame.objects.filter(
+                user=self.alice,
+                game=self.witcher,
+                kind=UserGame.FAVORITE,
+            ).exists()
+        )
+
+    def test_authenticated_user_can_add_a_recent_game(self):
+        self._auth(self.alice)
+
+        response = self.client.post(
+            self._add_url(),
+            {"game": self.cyberpunk.pk, "kind": "recent"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["kind"], "recent")
+
+    def test_same_game_can_be_in_both_lists(self):
+        self._auth(self.alice)
+
+        favorite = self.client.post(
+            self._add_url(),
+            {"game": self.witcher.pk, "kind": "favorite"},
+            format="json",
+        )
+        recent = self.client.post(
+            self._add_url(),
+            {"game": self.witcher.pk, "kind": "recent"},
+            format="json",
+        )
+
+        self.assertEqual(favorite.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(recent.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            UserGame.objects.filter(
+                user=self.alice,
+                game=self.witcher,
+            ).count(),
+            2,
+        )
+
+    def test_duplicate_returns_400(self):
+        self._auth(self.alice)
+        self.client.post(
+            self._add_url(),
+            {"game": self.witcher.pk, "kind": "favorite"},
+            format="json",
+        )
+
+        response = self.client.post(
+            self._add_url(),
+            {"game": self.witcher.pk, "kind": "favorite"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(UserGame.objects.count(), 1)
+
+    def test_unknown_game_returns_400(self):
+        self._auth(self.alice)
+
+        response = self.client.post(
+            self._add_url(),
+            {"game": 999999, "kind": "favorite"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("game", response.data)
+
+    def test_unknown_kind_returns_400(self):
+        self._auth(self.alice)
+
+        response = self.client.post(
+            self._add_url(),
+            {"game": self.witcher.pk, "kind": "wishlist"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("kind", response.data)
+
+    def test_anonymous_cannot_add(self):
+        response = self.client.post(
+            self._add_url(),
+            {"game": self.witcher.pk, "kind": "favorite"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(UserGame.objects.count(), 0)
+
+    def test_delete_removes_entry(self):
+        UserGame.objects.create(
+            user=self.alice,
+            game=self.witcher,
+            kind=UserGame.FAVORITE,
+        )
+        self._auth(self.alice)
+
+        response = self.client.delete(
+            self._delete_url("favorite", self.witcher.slug)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(UserGame.objects.count(), 0)
+
+    def test_delete_is_idempotent(self):
+        self._auth(self.alice)
+
+        response = self.client.delete(
+            self._delete_url("favorite", self.witcher.slug)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_delete_unknown_game_is_idempotent(self):
+        self._auth(self.alice)
+
+        response = self.client.delete(
+            self._delete_url("favorite", "no-such-game")
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_delete_unknown_kind_returns_400(self):
+        self._auth(self.alice)
+
+        response = self.client.delete(
+            self._delete_url("wishlist", self.witcher.slug)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_anonymous_cannot_delete(self):
+        entry = UserGame.objects.create(
+            user=self.alice,
+            game=self.witcher,
+            kind=UserGame.FAVORITE,
+        )
+
+        response = self.client.delete(
+            self._delete_url("favorite", self.witcher.slug)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertTrue(UserGame.objects.filter(pk=entry.pk).exists())
+
+    def test_delete_touches_only_current_user_lists(self):
+        UserGame.objects.create(
+            user=self.alice,
+            game=self.witcher,
+            kind=UserGame.FAVORITE,
+        )
+        bob_entry = UserGame.objects.create(
+            user=self.bob,
+            game=self.witcher,
+            kind=UserGame.FAVORITE,
+        )
+        self._auth(self.alice)
+
+        response = self.client.delete(
+            self._delete_url("favorite", self.witcher.slug)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(
+            UserGame.objects.filter(user=self.alice).exists()
+        )
+        self.assertTrue(UserGame.objects.filter(pk=bob_entry.pk).exists())
+
+    def test_other_list_of_same_game_is_kept(self):
+        favorite = UserGame.objects.create(
+            user=self.alice,
+            game=self.witcher,
+            kind=UserGame.FAVORITE,
+        )
+        recent = UserGame.objects.create(
+            user=self.alice,
+            game=self.witcher,
+            kind=UserGame.RECENT,
+        )
+        self._auth(self.alice)
+
+        self.client.delete(self._delete_url("favorite", self.witcher.slug))
+
+        self.assertFalse(UserGame.objects.filter(pk=favorite.pk).exists())
+        self.assertTrue(UserGame.objects.filter(pk=recent.pk).exists())
+
+    def test_deleting_game_cascades_entries(self):
+        UserGame.objects.create(
+            user=self.alice,
+            game=self.witcher,
+            kind=UserGame.FAVORITE,
+        )
+
+        self.witcher.delete()
+
+        self.assertEqual(UserGame.objects.count(), 0)
+
+
+class ProfileAvatarTests(APITestCase):
+    def setUp(self):
+        self.media_root = tempfile.mkdtemp()
+        override = override_settings(MEDIA_ROOT=self.media_root)
+        override.enable()
+        self.addCleanup(override.disable)
+        self.addCleanup(shutil.rmtree, self.media_root, ignore_errors=True)
+        self.user = User.objects.create_user(
+            username="alice",
+            email="alice@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+
+    def _url(self):
+        return reverse("profile-avatar")
+
+    def _image(self, name="avatar.png", image_format="PNG", color="red"):
+        buffer = io.BytesIO()
+        Image.new("RGB", (10, 10), color).save(buffer, format=image_format)
+        buffer.seek(0)
+        content_type = {
+            "PNG": "image/png",
+            "JPEG": "image/jpeg",
+            "WEBP": "image/webp",
+            "GIF": "image/gif",
+        }[image_format]
+        return SimpleUploadedFile(name, buffer.getvalue(), content_type)
+
+    def _upload(self, file, user=None):
+        if user is None:
+            user = self.user
+        self.client.force_authenticate(user=user)
+        return self.client.patch(
+            self._url(),
+            {"avatar": file},
+            format="multipart",
+        )
+
+    def test_upload_creates_profile_and_returns_absolute_url(self):
+        response = self._upload(self._image())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["username"], "alice")
+        self.assertTrue(response.data["avatar"].startswith("http://"))
+        profile = Profile.objects.get(user=self.user)
+        self.assertTrue(profile.avatar)
+        self.assertTrue(os.path.exists(profile.avatar.path))
+
+    def test_jpeg_and_webp_are_accepted(self):
+        jpeg = self._upload(self._image("photo.jpg", "JPEG"))
+        self.assertEqual(jpeg.status_code, status.HTTP_200_OK)
+
+        webp = self._upload(self._image("photo.webp", "WEBP", "blue"))
+        self.assertEqual(webp.status_code, status.HTTP_200_OK)
+
+    def test_upload_replaces_previous_file(self):
+        self._upload(self._image())
+        profile = Profile.objects.get(user=self.user)
+        old_path = profile.avatar.path
+        old_url = profile.avatar.url
+
+        response = self._upload(self._image("new.png", color="green"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        profile.refresh_from_db()
+        self.assertNotEqual(profile.avatar.url, old_url)
+        self.assertFalse(os.path.exists(old_path))
+        self.assertTrue(os.path.exists(profile.avatar.path))
+
+    def test_gif_is_rejected(self):
+        response = self._upload(self._image("avatar.gif", "GIF"))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("avatar", response.data)
+        self.assertFalse(Profile.objects.filter(user=self.user).exists())
+
+    def test_too_large_file_is_rejected(self):
+        big = SimpleUploadedFile(
+            "big.png",
+            b"0" * (5 * 1024 * 1024 + 1),
+            content_type="image/png",
+        )
+
+        response = self._upload(big)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("avatar", response.data)
+
+    def test_corrupt_image_is_rejected(self):
+        broken = SimpleUploadedFile(
+            "broken.png",
+            b"not really an image",
+            content_type="image/png",
+        )
+
+        response = self._upload(broken)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("avatar", response.data)
+
+    def test_missing_file_returns_400(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.patch(self._url(), {}, format="multipart")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("avatar", response.data)
+
+    def test_anonymous_cannot_upload(self):
+        response = self.client.patch(
+            self._url(),
+            {"avatar": self._image()},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertFalse(Profile.objects.filter(user=self.user).exists())
+
+    def test_delete_resets_avatar_and_removes_file(self):
+        self._upload(self._image())
+        profile = Profile.objects.get(user=self.user)
+        path = profile.avatar.path
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.delete(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data["avatar"])
+        profile.refresh_from_db()
+        self.assertFalse(profile.avatar)
+        self.assertFalse(os.path.exists(path))
+
+    def test_delete_without_avatar_is_ok(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.delete(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data["avatar"])
+
+    def test_anonymous_cannot_delete(self):
+        self._upload(self._image())
+
+        self.client.force_authenticate(user=None)
+        response = self.client.delete(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertTrue(Profile.objects.get(user=self.user).avatar)
+
+    def test_avatar_is_shown_in_public_profile(self):
+        self._upload(self._image())
+
+        response = self.client.get(
+            reverse("user-profile", kwargs={"username": "alice"})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data["avatar"].startswith("http://"))
 
 
 class SteamDataTests(APITestCase):

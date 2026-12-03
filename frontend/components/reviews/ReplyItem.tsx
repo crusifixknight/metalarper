@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useTransition } from "react";
 
 import { deleteReplyAction } from "@/app/actions/reviews";
@@ -43,9 +44,12 @@ export default function ReplyItem({
   return (
     <li className="rounded border-l-2 border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-900">
       <div className="flex flex-wrap items-baseline gap-2">
-        <span className="text-xs font-semibold text-gray-900 dark:text-gray-100">
+        <Link
+          href={`/users/${encodeURIComponent(reply.author.username)}`}
+          className="text-xs font-semibold text-gray-900 hover:underline dark:text-gray-100"
+        >
           {reply.author.username}
-        </span>
+        </Link>
         <span className="text-xs text-gray-500 dark:text-gray-400">
           {formatReviewDate(reply.created_at)}
         </span>

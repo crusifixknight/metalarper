@@ -243,6 +243,79 @@ class ReviewStamp(models.Model):
         return f"{self.stamp} — {self.review_id}"
 
 
+class Profile(models.Model):
+    """Extra public data of a user: currently only the avatar.
+
+    The row is created lazily on the first avatar upload; users without one
+    simply have no avatar and no profile row.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        verbose_name="пользователь",
+        related_name="profile",
+        on_delete=models.CASCADE,
+    )
+    avatar = models.ImageField(
+        "аватар",
+        upload_to="avatars/",
+        blank=True,
+        null=True,
+    )
+    updated_at = models.DateTimeField("обновлён", auto_now=True)
+
+    class Meta:
+        verbose_name = "профиль"
+        verbose_name_plural = "профили"
+
+    def __str__(self):
+        return f"Профиль {self.user}"
+
+
+class UserGame(models.Model):
+    """A game added by a user to one of the profile lists.
+
+    The two lists are independent: the same game may be both favorite and
+    recent, but never twice in the same list.
+    """
+
+    FAVORITE = "favorite"
+    RECENT = "recent"
+    KIND_CHOICES = (
+        (FAVORITE, "избранное"),
+        (RECENT, "недавно играл"),
+    )
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="пользователь",
+        related_name="game_lists",
+        on_delete=models.CASCADE,
+    )
+    game = models.ForeignKey(
+        Game,
+        verbose_name="игра",
+        related_name="user_lists",
+        on_delete=models.CASCADE,
+    )
+    kind = models.CharField("список", max_length=10, choices=KIND_CHOICES)
+    added_at = models.DateTimeField("добавлен", auto_now_add=True)
+
+    class Meta:
+        ordering = ["-added_at", "-id"]
+        verbose_name = "игра в профиле"
+        verbose_name_plural = "игры в профилях"
+        constraints = [
+            models.UniqueConstraint(
+                fields=("user", "game", "kind"),
+                name="unique_user_game_kind",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.user} — {self.get_kind_display()}: {self.game.title}"
+
+
 class SteamSnapshot(models.Model):
     """Cache of external Steam data for a game card.
 

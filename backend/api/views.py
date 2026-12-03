@@ -1,8 +1,11 @@
+from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
-from django.db.models import Avg, Count, OuterRef, Subquery
+from django.db.models import Avg, Count, OuterRef, Prefetch, Subquery
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
+from PIL import Image, UnidentifiedImageError
 from rest_framework import generics, status, viewsets
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import (
     SAFE_METHODS,
     AllowAny,
@@ -16,13 +19,26 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from . import services
 from .filters import GameFilter
-from .models import Developer, Game, Genre, Review, ReviewReply, ReviewStamp, Stamp
+from .models import (
+    Developer,
+    Game,
+    Genre,
+    Profile,
+    Review,
+    ReviewReply,
+    ReviewStamp,
+    Stamp,
+    UserGame,
+)
 from .serializers import (
     DeveloperSerializer,
     GameSerializer,
     GameWriteSerializer,
     GenreSerializer,
     LoginSerializer,
+    ProfileGameEntrySerializer,
+    ProfileGameSerializer,
+    ProfileSerializer,
     RegisterSerializer,
     ReplySerializer,
     ReviewSerializer,
@@ -30,6 +46,8 @@ from .serializers import (
     StampSerializer,
     UserSerializer,
 )
+
+User = get_user_model()
 
 
 class GameViewSet(viewsets.ModelViewSet):
@@ -326,6 +344,167 @@ class ReviewStampDeleteView(APIView):
 
         mark.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class UserProfileView(generics.RetrieveAPIView):
+    """Public profile: username, avatar, favorite and recent games.
+
+    Only active users are reachable; email is never exposed. The lists are
+    fetched in one prefetch and split by kind in the serializer.
+    """
+
+    serializer_class = ProfileSerializer
+    permission_classes = [AllowAny]
+    lookup_field = "username"
+
+    def get_queryset(self):
+        entries = Prefetch(
+            "game_lists",
+            queryset=UserGame.objects.select_related("game").order_by(
+                "-added_at", "-id"
+            ),
+            to_attr="game_entries",
+        )
+        return User.objects.filter(is_active=True).prefetch_related(entries)
+
+
+class ProfileGameCreateView(APIView):
+    """Add a game to one of the current user's profile lists."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = ProfileGameSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        game = serializer.validated_data["game"]
+        kind = serializer.validated_data["kind"]
+
+        if UserGame.objects.filter(
+            user=request.user,
+            game=game,
+            kind=kind,
+        ).exists():
+            return Response(
+                {"detail": "Game is already in this list."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            with transaction.atomic():
+                entry = UserGame.objects.create(
+                    user=request.user,
+                    game=game,
+                    kind=kind,
+                )
+        except IntegrityError:
+            # A concurrent request won the race; the unique constraint fired.
+            return Response(
+                {"detail": "Game is already in this list."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            ProfileGameEntrySerializer(
+                entry, context={"request": request}
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ProfileGameDeleteView(APIView):
+    """Remove a game from one of the current user's lists.
+
+    Idempotent: a missing entry or an unknown game still returns 204, so the
+    frontend can use the same action for an add/remove toggle.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, kind, slug):
+        if kind not in dict(UserGame.KIND_CHOICES):
+            return Response(
+                {"detail": "Unknown game list."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        UserGame.objects.filter(
+            user=request.user,
+            kind=kind,
+            game__slug=slug,
+        ).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+AVATAR_MAX_BYTES = 5 * 1024 * 1024
+AVATAR_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
+class ProfileAvatarView(APIView):
+    """Upload, replace or reset the current user's avatar.
+
+    The profile row is created lazily on the first upload. The file is
+    validated by Pillow; the size is checked before the image is opened so a
+    huge upload is rejected cheaply.
+    """
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def _profile_response(self, request):
+        return Response(
+            ProfileSerializer(request.user, context={"request": request}).data
+        )
+
+    def patch(self, request):
+        upload = request.FILES.get("avatar")
+
+        if upload is None:
+            return Response(
+                {"avatar": ["No avatar file was provided."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if upload.size > AVATAR_MAX_BYTES:
+            return Response(
+                {"avatar": ["Avatar must be 5 MB or smaller."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if upload.content_type not in AVATAR_CONTENT_TYPES:
+            return Response(
+                {"avatar": ["Avatar must be a JPEG, PNG or WebP image."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            Image.open(upload).verify()
+        except (UnidentifiedImageError, OSError):
+            return Response(
+                {"avatar": ["The uploaded file is not a valid image."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Pillow consumes the stream while verifying.
+        upload.seek(0)
+        profile, _ = Profile.objects.get_or_create(user=request.user)
+        previous = profile.avatar
+        profile.avatar = upload
+        profile.save()
+
+        if previous and previous.name != profile.avatar.name:
+            previous.delete(save=False)
+
+        return self._profile_response(request)
+
+    def delete(self, request):
+        profile = getattr(request.user, "profile", None)
+
+        if profile is not None and profile.avatar:
+            profile.avatar.delete(save=False)
+            profile.avatar = None
+            profile.save()
+
+        return self._profile_response(request)
 
 
 class RegisterView(APIView):

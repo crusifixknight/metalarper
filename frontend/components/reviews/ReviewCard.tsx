@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useTransition } from "react";
 
 import {
@@ -82,9 +83,12 @@ export default function ReviewCard({
     <div className="rounded border border-gray-200 p-3 dark:border-gray-800">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-2">
-          <span className="font-semibold text-gray-900 dark:text-gray-100">
+          <Link
+            href={`/users/${encodeURIComponent(review.author.username)}`}
+            className="font-semibold text-gray-900 hover:underline dark:text-gray-100"
+          >
             {review.author.username}
-          </span>
+          </Link>
           <span className="text-xs text-gray-500 dark:text-gray-400">
             {formatReviewDate(review.created_at)}
           </span>
