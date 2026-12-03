@@ -159,7 +159,8 @@ export function updateProfile(
 }
 
 /** Uploads or replaces the avatar; returns the updated public profile. */
-export function uploadAvatar(  file: File,
+export function uploadAvatar(
+  file: File,
   access: string,
 ): Promise<UserProfile> {
   const body = new FormData();

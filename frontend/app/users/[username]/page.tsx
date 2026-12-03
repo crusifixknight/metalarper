@@ -105,7 +105,6 @@ async function ProfileDetails({ params }: ProfilePageProps) {
       {isOwner && (
         <ProfileGamePicker
           favoriteIds={profile.favorite_games.map((game) => game.id)}
-          recentIds={profile.recent_games.map((game) => game.id)}
         />
       )}
 
@@ -113,7 +112,7 @@ async function ProfileDetails({ params }: ProfilePageProps) {
         title="Избранное"
         games={profile.favorite_games}
         kind="favorite"
-        isOwner={isOwner}
+        canRemove={isOwner}
         emptyText={
           isOwner
             ? "В избранном пока пусто. Добавьте игру через поиск выше."
@@ -124,12 +123,11 @@ async function ProfileDetails({ params }: ProfilePageProps) {
       <ProfileGameList
         title="Недавно играл"
         games={profile.recent_games}
-        kind="recent"
-        isOwner={isOwner}
+        canRemove={false}
         emptyText={
           isOwner
-            ? "Список недавних игр пуст. Добавьте игру через поиск выше."
-            : "Пользователь пока не добавил недавние игры."
+            ? "Здесь появятся игры, к которым вы недавно написали рецензии."
+            : "Пользователь пока не писал рецензии."
         }
       />
     </>
@@ -139,8 +137,8 @@ async function ProfileDetails({ params }: ProfilePageProps) {
 type ProfileGameListProps = {
   title: string;
   games: GameBrief[];
-  kind: ProfileGameKind;
-  isOwner: boolean;
+  kind?: ProfileGameKind;
+  canRemove: boolean;
   emptyText: string;
 };
 
@@ -148,7 +146,7 @@ function ProfileGameList({
   title,
   games,
   kind,
-  isOwner,
+  canRemove,
   emptyText,
 }: ProfileGameListProps) {
   return (
@@ -161,7 +159,7 @@ function ProfileGameList({
               key={game.id}
               game={game}
               kind={kind}
-              canRemove={isOwner}
+              canRemove={canRemove}
             />
           ))}
         </div>
