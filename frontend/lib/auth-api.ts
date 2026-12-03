@@ -14,6 +14,8 @@ export type AuthUser = {
   id: number;
   username: string;
   email: string;
+  /** True when the user has the game-editing permission (moderator). */
+  is_moderator: boolean;
 };
 
 export type AuthSession = {

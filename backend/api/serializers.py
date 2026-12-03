@@ -11,11 +11,25 @@ from .models import Developer, Game, Genre, Review, ReviewReply, Stamp, UserGame
 User = get_user_model()
 
 
+def is_moderator(user) -> bool:
+    """Whether the user may edit game cards through the API/admin.
+
+    The role is the real permission, not a separate flag: the «Модераторы»
+    group grants ``api.change_game`` and superusers have it implicitly.
+    """
+    return bool(user.is_active and user.has_perm("api.change_game"))
+
+
 class UserSerializer(serializers.ModelSerializer):
+    is_moderator = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ("id", "username", "email")
+        fields = ("id", "username", "email", "is_moderator")
         read_only_fields = fields
+
+    def get_is_moderator(self, obj):
+        return is_moderator(obj)
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -234,10 +248,15 @@ class GameWriteSerializer(serializers.ModelSerializer):
 class ReviewAuthorSerializer(serializers.ModelSerializer):
     """Public author card: enough to render "who wrote this review"."""
 
+    is_moderator = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ("id", "username")
+        fields = ("id", "username", "is_moderator")
         read_only_fields = fields
+
+    def get_is_moderator(self, obj):
+        return is_moderator(obj)
 
 
 class ReplySerializer(serializers.ModelSerializer):

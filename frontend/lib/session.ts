@@ -62,18 +62,28 @@ export async function setAccessCookie(access: string): Promise<void> {
   store.set(ACCESS_COOKIE, access, cookieOptions(ACCESS_MAX_AGE));
 }
 
-function isAuthUser(value: unknown): value is AuthUser {
+function readAuthUser(value: unknown): AuthUser | null {
   if (!value || typeof value !== "object") {
-    return false;
+    return null;
   }
 
   const record = value as Record<string, unknown>;
 
-  return (
-    typeof record.id === "number" &&
-    typeof record.username === "string" &&
-    typeof record.email === "string"
-  );
+  if (
+    typeof record.id !== "number" ||
+    typeof record.username !== "string" ||
+    typeof record.email !== "string"
+  ) {
+    return null;
+  }
+
+  // Cookies issued before the role moved to the backend have no flag.
+  return {
+    id: record.id,
+    username: record.username,
+    email: record.email,
+    is_moderator: record.is_moderator === true,
+  };
 }
 
 /**
@@ -90,8 +100,7 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   }
 
   try {
-    const parsed: unknown = JSON.parse(raw);
-    return isAuthUser(parsed) ? parsed : null;
+    return readAuthUser(JSON.parse(raw));
   } catch {
     return null;
   }
