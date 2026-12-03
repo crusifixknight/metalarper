@@ -14,6 +14,8 @@ export type AuthUser = {
   id: number;
   username: string;
   email: string;
+  /** Absolute or relative avatar URL, or `null` for the placeholder. */
+  avatar: string | null;
 };
 
 export type AuthSession = {

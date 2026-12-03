@@ -19,7 +19,7 @@ import {
   uploadAvatar,
 } from "@/lib/profiles-api";
 import { SessionExpiredError, withAccessToken } from "@/lib/server-access";
-import { getCurrentUser } from "@/lib/session";
+import { getCurrentUser, setUserCookie } from "@/lib/session";
 
 /** How many catalog matches the profile picker shows at once. */
 const PICKER_LIMIT = 8;
@@ -215,11 +215,15 @@ export async function uploadAvatarAction(
   }
 
   try {
-    await withAccessToken((access) => uploadAvatar(value, access));
+    const profile = await withAccessToken((access) =>
+      uploadAvatar(value, access),
+    );
+    await setUserCookie({ ...user, avatar: profile.avatar });
   } catch (error) {
     return { status: "error", error: describeAvatarFailure(error) };
   }
 
+  revalidatePath("/", "layout");
   revalidatePath(`/users/${user.username}`);
   return { status: "success" };
 }
@@ -233,11 +237,13 @@ export async function resetAvatarAction(): Promise<AvatarFormState> {
   }
 
   try {
-    await withAccessToken((access) => resetAvatar(access));
+    const profile = await withAccessToken((access) => resetAvatar(access));
+    await setUserCookie({ ...user, avatar: profile.avatar });
   } catch (error) {
     return { status: "error", error: describeAvatarFailure(error) };
   }
 
+  revalidatePath("/", "layout");
   revalidatePath(`/users/${user.username}`);
   return { status: "success" };
 }

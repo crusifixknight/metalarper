@@ -11,11 +11,26 @@ from .models import Developer, Game, Genre, Review, ReviewReply, Stamp, UserGame
 User = get_user_model()
 
 
+def avatar_url(user, request):
+    """Absolute (or relative) URL of the user's avatar, if any."""
+    profile = getattr(user, "profile", None)
+    if profile is None or not profile.avatar:
+        return None
+
+    url = profile.avatar.url
+    return request.build_absolute_uri(url) if request is not None else url
+
+
 class UserSerializer(serializers.ModelSerializer):
+    avatar = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ("id", "username", "email")
+        fields = ("id", "username", "email", "avatar")
         read_only_fields = fields
+
+    def get_avatar(self, obj):
+        return avatar_url(obj, self.context.get("request"))
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -340,13 +355,7 @@ class ProfileSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_avatar(self, obj):
-        profile = getattr(obj, "profile", None)
-        if profile is None or not profile.avatar:
-            return None
-
-        url = profile.avatar.url
-        request = self.context.get("request")
-        return request.build_absolute_uri(url) if request is not None else url
+        return avatar_url(obj, self.context.get("request"))
 
     def get_bio(self, obj):
         profile = getattr(obj, "profile", None)

@@ -217,6 +217,7 @@ class RegistrationTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data["user"]["username"], "player")
         self.assertEqual(response.data["user"]["email"], "player@example.com")
+        self.assertIsNone(response.data["user"]["avatar"])
         self.assertNotIn("password", response.data["user"])
         self.assertNotIn("password_confirm", response.data["user"])
 
@@ -315,6 +316,18 @@ class LoginTests(APITestCase):
         self.assertEqual(
             int(RefreshToken(response.data["refresh"])["user_id"]),
             self.user.id,
+        )
+
+    def test_login_returns_avatar_url(self):
+        Profile.objects.create(user=self.user, avatar="avatars/player.png")
+
+        response = self.client.post(self.url, self.payload, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(
+            response.data["user"]["avatar"].endswith(
+                "media/avatars/player.png"
+            )
         )
 
     def test_wrong_password_returns_401(self):

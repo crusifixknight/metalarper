@@ -545,7 +545,9 @@ class RegisterView(APIView):
 
         return Response(
             {
-                "user": UserSerializer(user).data,
+                "user": UserSerializer(
+                    user, context={"request": request}
+                ).data,
                 "access": str(refresh.access_token),
                 "refresh": str(refresh),
             },
@@ -575,7 +577,9 @@ class LoginView(APIView):
 
         return Response(
             {
-                "user": UserSerializer(user).data,
+                "user": UserSerializer(
+                    user, context={"request": request}
+                ).data,
                 "access": str(refresh.access_token),
                 "refresh": str(refresh),
             }

@@ -62,18 +62,37 @@ export async function setAccessCookie(access: string): Promise<void> {
   store.set(ACCESS_COOKIE, access, cookieOptions(ACCESS_MAX_AGE));
 }
 
-function isAuthUser(value: unknown): value is AuthUser {
+/**
+ * Replaces the display user in the cookie, for example after an avatar change.
+ * Must be called from a Server Action or a Route Handler.
+ */
+export async function setUserCookie(user: AuthUser): Promise<void> {
+  const store = await cookies();
+  store.set(USER_COOKIE, JSON.stringify(user), cookieOptions(REFRESH_MAX_AGE));
+}
+
+function readAuthUser(value: unknown): AuthUser | null {
   if (!value || typeof value !== "object") {
-    return false;
+    return null;
   }
 
   const record = value as Record<string, unknown>;
 
-  return (
-    typeof record.id === "number" &&
-    typeof record.username === "string" &&
-    typeof record.email === "string"
-  );
+  if (
+    typeof record.id !== "number" ||
+    typeof record.username !== "string" ||
+    typeof record.email !== "string"
+  ) {
+    return null;
+  }
+
+  // Cookies issued before the avatar moved to the auth payload have no field.
+  return {
+    id: record.id,
+    username: record.username,
+    email: record.email,
+    avatar: typeof record.avatar === "string" ? record.avatar : null,
+  };
 }
 
 /**
@@ -90,8 +109,7 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   }
 
   try {
-    const parsed: unknown = JSON.parse(raw);
-    return isAuthUser(parsed) ? parsed : null;
+    return readAuthUser(JSON.parse(raw));
   } catch {
     return null;
   }
