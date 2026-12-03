@@ -262,6 +262,12 @@ class Profile(models.Model):
         blank=True,
         null=True,
     )
+    bio = models.TextField(
+        "о себе",
+        max_length=500,
+        blank=True,
+        default="",
+    )
     updated_at = models.DateTimeField("обновлён", auto_now=True)
 
     class Meta:

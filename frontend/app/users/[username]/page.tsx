@@ -81,6 +81,11 @@ async function ProfileDetails({ params }: ProfilePageProps) {
           <p className="mt-1 text-gray-500 dark:text-gray-400">
             На сайте с {formatJoined(profile.date_joined)}
           </p>
+          {profile.bio && (
+            <p className="mt-2 max-w-2xl whitespace-pre-line leading-relaxed text-gray-700 dark:text-gray-300">
+              {profile.bio}
+            </p>
+          )}
           {isOwner && (
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
               Это ваш профиль.

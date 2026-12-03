@@ -36,6 +36,7 @@ from .serializers import (
     GameWriteSerializer,
     GenreSerializer,
     LoginSerializer,
+    ProfileBioSerializer,
     ProfileGameEntrySerializer,
     ProfileGameSerializer,
     ProfileSerializer,
@@ -433,6 +434,28 @@ class ProfileGameDeleteView(APIView):
             game__slug=slug,
         ).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ProfileUpdateView(APIView):
+    """Update the current user's public profile text."""
+
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request):
+        serializer = ProfileBioSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        if "bio" in serializer.validated_data:
+            profile, _ = Profile.objects.get_or_create(user=request.user)
+            profile.bio = serializer.validated_data["bio"]
+            profile.save()
+            # Keep the request user's cached reverse relation in sync so the
+            # response shows the new value even when the row was preloaded.
+            request.user.profile = profile
+
+        return Response(
+            ProfileSerializer(request.user, context={"request": request}).data
+        )
 
 
 AVATAR_MAX_BYTES = 5 * 1024 * 1024

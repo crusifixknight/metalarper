@@ -1486,6 +1486,7 @@ class ProfileViewTests(APITestCase):
         self.assertEqual(response.data["username"], "alice")
         self.assertNotIn("email", response.data)
         self.assertIsNone(response.data["avatar"])
+        self.assertEqual(response.data["bio"], "")
 
     def test_lists_are_split_by_kind_and_ordered_newest_first(self):
         response = self.client.get(self._url())
@@ -1570,6 +1571,77 @@ class ProfileViewTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertFalse(Profile.objects.filter(user=self.alice).exists())
+        self.assertEqual(response.data["bio"], "")
+
+
+class ProfileBioTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="alice",
+            email="alice@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.url = reverse("profile-detail")
+
+    def _auth(self):
+        self.client.force_authenticate(user=self.user)
+
+    def test_anonymous_cannot_update_bio(self):
+        response = self.client.patch(
+            self.url,
+            {"bio": "Hello"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_owner_can_set_bio_and_profile_row_is_created(self):
+        self._auth()
+
+        response = self.client.patch(
+            self.url,
+            {"bio": "  Играю в RPG.  "},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["bio"], "Играю в RPG.")
+        profile = Profile.objects.get(user=self.user)
+        self.assertEqual(profile.bio, "Играю в RPG.")
+
+    def test_owner_can_clear_bio(self):
+        Profile.objects.create(user=self.user, bio="Old text")
+        self._auth()
+
+        response = self.client.patch(self.url, {"bio": ""}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["bio"], "")
+        self.user.profile.refresh_from_db()
+        self.assertEqual(self.user.profile.bio, "")
+
+    def test_bio_is_limited_to_500_characters(self):
+        self._auth()
+
+        response = self.client.patch(
+            self.url,
+            {"bio": "x" * 501},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("bio", response.data)
+
+    def test_empty_payload_keeps_current_bio(self):
+        Profile.objects.create(user=self.user, bio="Keep me")
+        self._auth()
+
+        response = self.client.patch(self.url, {}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["bio"], "Keep me")
+        self.user.profile.refresh_from_db()
+        self.assertEqual(self.user.profile.bio, "Keep me")
 
 
 class ProfileGameTests(APITestCase):

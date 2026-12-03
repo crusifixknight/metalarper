@@ -318,10 +318,11 @@ class ReviewSerializer(serializers.ModelSerializer):
 
 
 class ProfileSerializer(serializers.ModelSerializer):
-    """Public user profile: username, avatar and the two game lists."""
+    """Public user profile: username, avatar, bio and the two game lists."""
 
     id = serializers.IntegerField(source="pk", read_only=True)
     avatar = serializers.SerializerMethodField()
+    bio = serializers.SerializerMethodField()
     favorite_games = serializers.SerializerMethodField()
     recent_games = serializers.SerializerMethodField()
 
@@ -332,6 +333,7 @@ class ProfileSerializer(serializers.ModelSerializer):
             "username",
             "date_joined",
             "avatar",
+            "bio",
             "favorite_games",
             "recent_games",
         )
@@ -345,6 +347,10 @@ class ProfileSerializer(serializers.ModelSerializer):
         url = profile.avatar.url
         request = self.context.get("request")
         return request.build_absolute_uri(url) if request is not None else url
+
+    def get_bio(self, obj):
+        profile = getattr(obj, "profile", None)
+        return profile.bio if profile is not None else ""
 
     def _games(self, obj, kind):
         entries = getattr(obj, "game_entries", None)
@@ -367,9 +373,19 @@ class ProfileSerializer(serializers.ModelSerializer):
         return self._games(obj, UserGame.RECENT)
 
 
+class ProfileBioSerializer(serializers.Serializer):
+    """Payload for the owner's «о себе» field."""
+
+    bio = serializers.CharField(
+        max_length=500,
+        allow_blank=True,
+        required=False,
+        trim_whitespace=True,
+    )
+
+
 class ProfileGameSerializer(serializers.Serializer):
     """Payload for adding a game to one of the current user's lists."""
-
     game = serializers.PrimaryKeyRelatedField(queryset=Game.objects.all())
     kind = serializers.ChoiceField(choices=UserGame.KIND_CHOICES)
 

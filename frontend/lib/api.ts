@@ -129,6 +129,7 @@ export type UserProfile = {
   username: string;
   date_joined: string;
   avatar: string | null;
+  bio: string;
   favorite_games: GameBrief[];
   recent_games: GameBrief[];
 };
