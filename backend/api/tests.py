@@ -495,7 +495,21 @@ class ReviewListTests(APITestCase):
 
         self.assertEqual(
             review["author"],
-            {"id": self.alice.id, "username": "alice"},
+            {"id": self.alice.id, "username": "alice", "avatar": None},
+        )
+
+    def test_author_avatar_is_exposed_when_uploaded(self):
+        Profile.objects.create(user=self.alice, avatar="avatars/alice.png")
+
+        response = self.client.get(self._url())
+        review = next(
+            item
+            for item in response.data["results"]
+            if item["author"]["username"] == "alice"
+        )
+
+        self.assertTrue(
+            review["author"]["avatar"].endswith("media/avatars/alice.png")
         )
 
     def test_unknown_game_returns_404(self):
@@ -595,7 +609,7 @@ class ReviewWriteTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(
             response.data["author"],
-            {"id": self.bob.id, "username": "bob"},
+            {"id": self.bob.id, "username": "bob", "avatar": None},
         )
         review = Review.objects.get(author=self.bob, game=self.game)
         self.assertEqual(review.text, "Solid game")
@@ -960,7 +974,7 @@ class ReplyTests(APITestCase):
         )
         self.assertEqual(
             review["replies"][0]["author"],
-            {"id": self.bob.id, "username": "bob"},
+            {"id": self.bob.id, "username": "bob", "avatar": None},
         )
 
     def test_reviews_without_replies_return_empty_list(self):
@@ -984,7 +998,7 @@ class ReplyTests(APITestCase):
         self.assertEqual(response.data["text"], "I agree")
         self.assertEqual(
             response.data["author"],
-            {"id": self.bob.id, "username": "bob"},
+            {"id": self.bob.id, "username": "bob", "avatar": None},
         )
         self.assertTrue(
             ReviewReply.objects.filter(

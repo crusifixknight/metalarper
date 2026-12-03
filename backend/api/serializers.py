@@ -249,10 +249,15 @@ class GameWriteSerializer(serializers.ModelSerializer):
 class ReviewAuthorSerializer(serializers.ModelSerializer):
     """Public author card: enough to render "who wrote this review"."""
 
+    avatar = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ("id", "username")
+        fields = ("id", "username", "avatar")
         read_only_fields = fields
+
+    def get_avatar(self, obj):
+        return avatar_url(obj, self.context.get("request"))
 
 
 class ReplySerializer(serializers.ModelSerializer):

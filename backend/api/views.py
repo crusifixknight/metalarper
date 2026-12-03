@@ -205,8 +205,8 @@ class GameReviewListCreateView(generics.ListCreateAPIView):
     def get_queryset(self):
         return (
             Review.objects.filter(game=self.get_game())
-            .select_related("author")
-            .prefetch_related("replies__author", "stamp_marks__stamp")
+            .select_related("author__profile")
+            .prefetch_related("replies__author__profile", "stamp_marks__stamp")
         )
 
     def create(self, request, *args, **kwargs):
@@ -245,7 +245,7 @@ class ReviewDetailView(generics.RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         return Review.objects.filter(
             author=self.request.user,
-        ).select_related("author")
+        ).select_related("author__profile")
 
 
 class ReviewReplyCreateView(generics.CreateAPIView):
@@ -279,7 +279,7 @@ class ReplyDetailView(generics.RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         return ReviewReply.objects.filter(
             author=self.request.user,
-        ).select_related("author")
+        ).select_related("author__profile")
 
 
 class ReviewStampCreateView(APIView):

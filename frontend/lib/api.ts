@@ -81,6 +81,7 @@ export type Game = {
 export type ReviewAuthor = {
   id: number;
   username: string;
+  avatar: string | null;
 };
 
 /** A reply to a review, oldest first inside a review. */
