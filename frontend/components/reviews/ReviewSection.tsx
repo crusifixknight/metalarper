@@ -53,7 +53,8 @@ export default async function ReviewSection({ game }: { game: Game }) {
     );
   }
 
-  const total = reviews.length;
+  const activeReviews = reviews.filter((review) => !review.is_deleted);
+  const activeTotal = activeReviews.length;
 
   // The stamp catalog is optional: a failure hides the stamp button without
   // breaking the review list.
@@ -66,16 +67,19 @@ export default async function ReviewSection({ game }: { game: Game }) {
   }
 
   const average =
-    total > 0
-      ? reviews.reduce((sum, review) => sum + review.rating, 0) / total
+    activeTotal > 0
+      ? activeReviews.reduce((sum, review) => sum + review.rating, 0) /
+        activeTotal
       : null;
   const distribution = [5, 4, 3, 2, 1].map((stars) => ({
     stars,
-    count: reviews.filter((review) => review.rating === stars).length,
+    count: activeReviews.filter((review) => review.rating === stars).length,
   }));
   const ownReview = user
     ? (reviews.find((review) => review.author.id === user.id) ?? null)
     : null;
+  const isBlocked = user?.is_blocked === true;
+  const isModerator = user?.is_moderator === true;
 
   return (
     <section id="reviews" className="mt-8 scroll-mt-20">
@@ -87,10 +91,16 @@ export default async function ReviewSection({ game }: { game: Game }) {
             <p className="rounded border border-gray-200 bg-gray-50 p-3 text-sm text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400">
               Войдите, чтобы оставить рецензию — кнопка «Войти» в шапке.
             </p>
+          ) : isBlocked ? (
+            <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+              Ваш профиль заблокирован модератором: оставлять рецензии, ответы и
+              штампы нельзя. Причину смотрите на своей странице профиля.
+            </p>
           ) : ownReview ? (
             <p className="rounded border border-gray-200 bg-gray-50 p-3 text-sm text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400">
-              Вы уже оставили рецензию на эту игру. Её можно изменить или
-              удалить ниже.
+              {ownReview.is_deleted
+                ? "Ваша рецензия на эту игру удалена модератором — причина указана ниже."
+                : "Вы уже оставили рецензию на эту игру. Её можно изменить или удалить ниже."}
             </p>
           ) : (
             <div className="rounded border border-gray-200 p-4 dark:border-gray-800">
@@ -99,7 +109,7 @@ export default async function ReviewSection({ game }: { game: Game }) {
             </div>
           )}
 
-          {total > 0 ? (
+          {reviews.length > 0 ? (
             <ul className="space-y-3">
               {reviews.map((review) => (
                 <li key={review.id}>
@@ -107,6 +117,8 @@ export default async function ReviewSection({ game }: { game: Game }) {
                     review={review}
                     slug={game.slug}
                     currentUserId={user?.id ?? null}
+                    isModerator={isModerator}
+                    isBlocked={isBlocked}
                     stamps={stamps}
                   />
                 </li>
@@ -122,7 +134,7 @@ export default async function ReviewSection({ game }: { game: Game }) {
         <aside className="order-1 md:order-2">
           <ReviewSummary
             average={average}
-            total={total}
+            total={activeTotal}
             distribution={distribution}
           />
         </aside>

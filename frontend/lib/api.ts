@@ -116,6 +116,10 @@ export type Review = {
   author: ReviewAuthor;
   rating: number;
   text: string;
+  /** Soft-deleted by a moderator and shown only to its author. */
+  is_deleted: boolean;
+  /** Empty unless the review was removed by a moderator. */
+  deletion_reason: string;
   replies: ReviewReply[];
   stamps: ReviewStamp[];
   created_at: string;
@@ -132,6 +136,10 @@ export type UserProfile = {
   date_joined: string;
   avatar: string | null;
   bio: string;
+  is_moderator: boolean;
+  is_blocked: boolean;
+  /** Only filled for the profile owner and moderators. */
+  block_reason: string | null;
   favorite_games: GameBrief[];
   recent_games: GameBrief[];
 };

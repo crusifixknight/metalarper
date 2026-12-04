@@ -15,6 +15,8 @@ type ReplyItemProps = {
   reviewId: number;
   slug: string;
   isOwn: boolean;
+  /** Blocked profiles cannot edit or delete their replies. */
+  isBlocked: boolean;
 };
 
 /** One reply: author, date and text. The author can edit or delete it. */
@@ -23,6 +25,7 @@ export default function ReplyItem({
   reviewId,
   slug,
   isOwn,
+  isBlocked,
 }: ReplyItemProps) {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +81,7 @@ export default function ReplyItem({
           <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-gray-700 dark:text-gray-300">
             {reply.text}
           </p>
-          {isOwn && (
+          {isOwn && !isBlocked && (
             <div className="mt-1 flex items-center gap-3 text-xs">
               <button
                 type="button"

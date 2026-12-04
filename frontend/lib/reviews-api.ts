@@ -150,6 +150,20 @@ export function deleteReview(
   return request<void>("DELETE", `/api/reviews/${reviewId}/`, access);
 }
 
+/** Soft-deletes another user's review as a moderator. */
+export function moderateReview(
+  reviewId: number,
+  reason: string,
+  access: string,
+): Promise<void> {
+  return request<void>(
+    "POST",
+    `/api/reviews/${reviewId}/moderation/`,
+    access,
+    { reason },
+  );
+}
+
 export function createReply(
   reviewId: number,
   access: string,

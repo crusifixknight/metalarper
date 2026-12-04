@@ -18,6 +18,8 @@ export type AuthUser = {
   avatar: string | null;
   /** True when the user has the game-editing permission (moderator). */
   is_moderator: boolean;
+  /** True while a moderator has blocked the profile. */
+  is_blocked: boolean;
 };
 
 export type AuthSession = {

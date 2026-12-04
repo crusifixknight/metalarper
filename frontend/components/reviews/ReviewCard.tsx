@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 
 import { deleteReviewAction, removeStampAction } from "@/app/actions/reviews";
+import { moderateDeleteReviewAction } from "@/app/actions/moderation";
+import ModerationReasonForm from "@/components/moderator/ModerationReasonForm";
 import ReplyForm from "@/components/reviews/ReplyForm";
 import ReplyItem from "@/components/reviews/ReplyItem";
 import ReviewForm from "@/components/reviews/ReviewForm";
@@ -19,6 +21,10 @@ type ReviewCardProps = {
   slug: string;
   /** `null` for guests; used to detect the author of the review and replies. */
   currentUserId: number | null;
+  /** Moderation controls are shown only to moderators. */
+  isModerator: boolean;
+  /** Blocked profiles cannot reply, stamp, edit or delete their content. */
+  isBlocked: boolean;
   /** Public stamp catalog shared by all cards. */
   stamps: Stamp[];
 };
@@ -26,20 +32,25 @@ type ReviewCardProps = {
 /**
  * One review: author, date, stars, text, stamps and replies. Own reviews can be
  * edited or deleted. Any signed-in user can reply or stamp; guests get hints.
+ * Moderators can soft-delete someone else's review with a reason.
  */
 export default function ReviewCard({
   review,
   slug,
   currentUserId,
+  isModerator,
+  isBlocked,
   stamps,
 }: ReviewCardProps) {
   const [editing, setEditing] = useState(false);
   const [replying, setReplying] = useState(false);
+  const [moderating, setModerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const [isStampPending, startStampTransition] = useTransition();
   const isOwn = review.author.id === currentUserId;
+  const canModerate = isModerator && !isOwn && !review.is_deleted;
 
   function handleDelete() {
     if (!window.confirm("Удалить рецензию?")) {
@@ -54,6 +65,16 @@ export default function ReviewCard({
         setError(result.error ?? "Не удалось удалить рецензию.");
       }
     });
+  }
+
+  async function handleModerateDelete(reason: string) {
+    const result = await moderateDeleteReviewAction(review.id, slug, reason);
+
+    if (result.ok) {
+      setModerating(false);
+    }
+
+    return result;
   }
 
   function handleRemoveStamp(stamp: ReviewStamp) {
@@ -98,10 +119,21 @@ export default function ReviewCard({
             {formatReviewDate(review.created_at)}
           </span>
         </div>
-        <StarRating rating={review.rating} />
+        {!review.is_deleted && <StarRating rating={review.rating} />}
       </div>
 
-      {editing ? (
+      {review.is_deleted ? (
+        <div className="mt-3 rounded border border-amber-200 bg-amber-50 p-3 text-sm dark:border-amber-900 dark:bg-amber-950">
+          <p className="font-semibold text-amber-900 dark:text-amber-200">
+            Рецензия удалена модератором
+          </p>
+          {review.deletion_reason && (
+            <p className="mt-1 text-amber-800 dark:text-amber-300">
+              Причина: {review.deletion_reason}
+            </p>
+          )}
+        </div>
+      ) : editing ? (
         <div className="mt-3">
           <ReviewForm
             slug={slug}
@@ -126,7 +158,7 @@ export default function ReviewCard({
                     <span className="text-gray-400 dark:text-gray-500">
                       {stamp.count}
                     </span>
-                    {stamp.by_me && (
+                    {stamp.by_me && !isBlocked && (
                       <button
                         type="button"
                         onClick={() => handleRemoveStamp(stamp)}
@@ -152,12 +184,13 @@ export default function ReviewCard({
                   reviewId={review.id}
                   slug={slug}
                   isOwn={reply.author.id === currentUserId}
+                  isBlocked={isBlocked}
                 />
               ))}
             </ul>
           )}
 
-          {replying && (
+          {replying && !isBlocked && (
             <div className="mt-3">
               <ReplyForm
                 reviewId={review.id}
@@ -169,41 +202,71 @@ export default function ReviewCard({
           )}
 
           <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
-            <button
-              type="button"
-              onClick={handleReply}
-              className="font-medium text-blue-600 hover:underline dark:text-blue-400"
-            >
-              Ответить
-            </button>
-            {!isOwn && (
-              <StampPalette
-                reviewId={review.id}
-                slug={slug}
-                stamps={stamps}
-                isGuest={currentUserId === null}
-              />
-            )}
-            {isOwn && (
+            {isBlocked ? (
+              <p className="text-gray-500 dark:text-gray-400">
+                Ваш профиль заблокирован: новые действия недоступны.
+              </p>
+            ) : (
               <>
                 <button
                   type="button"
-                  onClick={() => setEditing(true)}
+                  onClick={handleReply}
                   className="font-medium text-blue-600 hover:underline dark:text-blue-400"
                 >
-                  Изменить
+                  Ответить
                 </button>
-                <button
-                  type="button"
-                  onClick={handleDelete}
-                  disabled={isPending}
-                  className="font-medium text-red-600 hover:underline disabled:cursor-not-allowed disabled:opacity-60 dark:text-red-400"
-                >
-                  {isPending ? "Удаляем…" : "Удалить"}
-                </button>
+                {!isOwn && (
+                  <StampPalette
+                    reviewId={review.id}
+                    slug={slug}
+                    stamps={stamps}
+                    isGuest={currentUserId === null}
+                  />
+                )}
+                {isOwn && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setEditing(true)}
+                      className="font-medium text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      Изменить
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDelete}
+                      disabled={isPending}
+                      className="font-medium text-red-600 hover:underline disabled:cursor-not-allowed disabled:opacity-60 dark:text-red-400"
+                    >
+                      {isPending ? "Удаляем…" : "Удалить"}
+                    </button>
+                  </>
+                )}
               </>
             )}
           </div>
+
+          {canModerate && (
+            <div className="mt-2">
+              {moderating ? (
+                <ModerationReasonForm
+                  title="Удалить рецензию"
+                  submitLabel="Удалить рецензию"
+                  description="Автор увидит причину удаления."
+                  onCancel={() => setModerating(false)}
+                  onSubmit={handleModerateDelete}
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setModerating(true)}
+                  className="text-xs font-medium text-amber-700 hover:underline dark:text-amber-400"
+                >
+                  Удалить как модератор
+                </button>
+              )}
+            </div>
+          )}
 
           {hint && (
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">

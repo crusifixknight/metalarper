@@ -181,3 +181,31 @@ export function resetAvatar(access: string): Promise<UserProfile> {
     access,
   );
 }
+
+/** Blocks another user's profile as a moderator. */
+export function blockProfile(
+  username: string,
+  reason: string,
+  access: string,
+): Promise<UserProfile> {
+  return request<UserProfile>(
+    `/api/users/${encodeURIComponent(username)}/block/`,
+    {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    },
+    access,
+  );
+}
+
+/** Lifts a block; the backend is idempotent when the user is not blocked. */
+export function unblockProfile(
+  username: string,
+  access: string,
+): Promise<UserProfile> {
+  return request<UserProfile>(
+    `/api/users/${encodeURIComponent(username)}/unblock/`,
+    { method: "POST" },
+    access,
+  );
+}

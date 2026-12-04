@@ -94,6 +94,7 @@ function readAuthUser(value: unknown): AuthUser | null {
     email: record.email,
     avatar: typeof record.avatar === "string" ? record.avatar : null,
     is_moderator: record.is_moderator === true,
+    is_blocked: record.is_blocked === true,
   };
 }
 

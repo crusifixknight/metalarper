@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import ProfileGameCard from "@/components/profile/ProfileGameCard";
 import ProfileGamePicker from "@/components/profile/ProfileGamePicker";
 import ProfileEditor from "@/components/profile/ProfileEditor";
+import ProfileBlockControl from "@/components/moderator/ProfileBlockControl";
 import {
   ApiError,
   getUserProfile,
@@ -55,6 +56,9 @@ async function ProfileDetails({ params }: ProfilePageProps) {
 
   const isOwner = currentUser?.id === profile.id;
   const avatar = resolveMediaUrl(profile.avatar);
+  const isBlocked = profile.is_blocked;
+  const isModerator = currentUser?.is_moderator === true;
+  const canModerate = isModerator && !isOwner && !profile.is_moderator;
 
   return (
     <>
@@ -78,6 +82,11 @@ async function ProfileDetails({ params }: ProfilePageProps) {
 
         <div className="min-w-0">
           <h1 className="text-2xl font-bold break-words">{profile.username}</h1>
+          {isBlocked && (
+            <span className="mt-1 inline-block rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700 dark:bg-red-950 dark:text-red-300">
+              Заблокирован
+            </span>
+          )}
           <p className="mt-1 text-gray-500 dark:text-gray-400">
             На сайте с {formatJoined(profile.date_joined)}
           </p>
@@ -94,7 +103,32 @@ async function ProfileDetails({ params }: ProfilePageProps) {
         </div>
       </header>
 
-      {isOwner && (
+      {isOwner && isBlocked && (
+        <div className="mt-4 rounded border border-amber-200 bg-amber-50 p-3 text-sm dark:border-amber-900 dark:bg-amber-950">
+          <p className="font-semibold text-amber-900 dark:text-amber-200">
+            Ваш профиль заблокирован модератором
+          </p>
+          {profile.block_reason && (
+            <p className="mt-1 text-amber-800 dark:text-amber-300">
+              Причина: {profile.block_reason}
+            </p>
+          )}
+          <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+            Читать сайт можно, но оставлять рецензии, ответы и штампы, а также
+            менять профиль нельзя.
+          </p>
+        </div>
+      )}
+
+      {canModerate && (
+        <ProfileBlockControl
+          username={profile.username}
+          isBlocked={isBlocked}
+          reason={profile.block_reason}
+        />
+      )}
+
+      {isOwner && !isBlocked && (
         <ProfileEditor
           avatarUrl={avatar}
           username={profile.username}
@@ -102,7 +136,7 @@ async function ProfileDetails({ params }: ProfilePageProps) {
         />
       )}
 
-      {isOwner && (
+      {isOwner && !isBlocked && (
         <ProfileGamePicker
           favoriteIds={profile.favorite_games.map((game) => game.id)}
         />
@@ -112,7 +146,7 @@ async function ProfileDetails({ params }: ProfilePageProps) {
         title="Избранное"
         games={profile.favorite_games}
         kind="favorite"
-        canRemove={isOwner}
+        canRemove={isOwner && !isBlocked}
         emptyText={
           isOwner
             ? "В избранном пока пусто. Добавьте игру через поиск выше."
