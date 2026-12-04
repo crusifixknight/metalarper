@@ -2947,3 +2947,609 @@ class GameWriteApiTests(APITestCase):
             ).status_code,
             status.HTTP_405_METHOD_NOT_ALLOWED,
         )
+
+
+class ModerationApiTests(APITestCase):
+    """Moderators remove reviews and block profiles with a reason."""
+
+    def setUp(self):
+        self.group = Group.objects.get(name=MODERATOR_GROUP)
+        self.moderator = User.objects.create_user(
+            username="moderator",
+            email="moderator@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.moderator.groups.add(self.group)
+        self.other_moderator = User.objects.create_user(
+            username="other-moderator",
+            email="other-moderator@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.other_moderator.groups.add(self.group)
+        self.alice = User.objects.create_user(
+            username="alice",
+            email="alice@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.bob = User.objects.create_user(
+            username="bob",
+            email="bob@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.carol = User.objects.create_user(
+            username="carol",
+            email="carol@example.com",
+            password="Str0ng-Passw0rd!",
+        )
+        self.developer = Developer.objects.create(name="CD Projekt Red")
+        self.game = Game.objects.create(
+            title="The Witcher 3",
+            release_year=2015,
+            developer=self.developer,
+        )
+        self.other_game = Game.objects.create(
+            title="Cyberpunk 2077",
+            release_year=2020,
+            developer=self.developer,
+        )
+        self.alice_review = Review.objects.create(
+            game=self.game,
+            author=self.alice,
+            rating=5,
+            text="Alice review",
+        )
+        self.bob_review = Review.objects.create(
+            game=self.game,
+            author=self.bob,
+            rating=3,
+            text="Bob review",
+        )
+        self.alice_reply = ReviewReply.objects.create(
+            review=self.bob_review,
+            author=self.alice,
+            text="Alice reply",
+        )
+        self.stamp = Stamp.objects.create(emoji="👍", text="Like")
+        self.alice_stamp = ReviewStamp.objects.create(
+            review=self.bob_review,
+            stamp=self.stamp,
+            author=self.alice,
+        )
+        self.alice_favorite = UserGame.objects.create(
+            user=self.alice,
+            game=self.game,
+            kind=UserGame.FAVORITE,
+        )
+
+    def _auth(self, user):
+        self.client.force_authenticate(user=user)
+
+    def _reviews_url(self, game=None):
+        return reverse(
+            "game-reviews",
+            kwargs={"slug": (game or self.game).slug},
+        )
+
+    def _profile_url(self, username="alice"):
+        return reverse("user-profile", kwargs={"username": username})
+
+    def _moderate(self, review=None, reason="Spam"):
+        self._auth(self.moderator)
+        return self.client.post(
+            reverse(
+                "review-moderation",
+                kwargs={"pk": (review or self.alice_review).pk},
+            ),
+            {"reason": reason},
+            format="json",
+        )
+
+    def _block(self, username="alice", reason="Spam"):
+        self._auth(self.moderator)
+        return self.client.post(
+            reverse("user-block", kwargs={"username": username}),
+            {"reason": reason},
+            format="json",
+        )
+
+    def _unblock(self, username="alice"):
+        self._auth(self.moderator)
+        return self.client.post(
+            reverse("user-unblock", kwargs={"username": username}),
+        )
+
+    # Review moderation
+
+    def test_moderator_soft_deletes_review_with_reason(self):
+        response = self._moderate()
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.alice_review.refresh_from_db()
+        self.assertIsNotNone(self.alice_review.deleted_at)
+        self.assertEqual(self.alice_review.deleted_by, self.moderator)
+        self.assertEqual(self.alice_review.deletion_reason, "Spam")
+
+    def test_deleted_review_is_hidden_from_the_public_list(self):
+        self._moderate()
+        self.client.force_authenticate(user=None)
+
+        response = self.client.get(self._reviews_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["id"] for item in response.data["results"]],
+            [self.bob_review.pk],
+        )
+
+    def test_deleted_review_is_excluded_from_game_aggregates(self):
+        self._moderate()
+
+        detail = self.client.get(
+            reverse("game-detail", kwargs={"slug": self.game.slug})
+        )
+        game_list = self.client.get(reverse("game-list"))
+
+        self.assertEqual(detail.data["reviews_count"], 1)
+        self.assertEqual(detail.data["user_rating_avg"], 3.0)
+        listed = next(
+            item
+            for item in game_list.data["results"]
+            if item["id"] == self.game.pk
+        )
+        self.assertEqual(listed["reviews_count"], 1)
+        self.assertEqual(listed["user_rating_avg"], 3.0)
+
+    def test_author_sees_the_deleted_review_and_reason(self):
+        self._moderate()
+        self._auth(self.alice)
+
+        response = self.client.get(self._reviews_url())
+        deleted = next(
+            item
+            for item in response.data["results"]
+            if item["id"] == self.alice_review.pk
+        )
+
+        self.assertTrue(deleted["is_deleted"])
+        self.assertEqual(deleted["deletion_reason"], "Spam")
+        self.assertTrue(
+            all(
+                not item["is_deleted"]
+                for item in response.data["results"]
+                if item["id"] != self.alice_review.pk
+            )
+        )
+
+    def test_other_users_do_not_see_the_deleted_review(self):
+        self._moderate()
+        self._auth(self.bob)
+
+        response = self.client.get(self._reviews_url())
+
+        self.assertEqual(
+            [item["id"] for item in response.data["results"]],
+            [self.bob_review.pk],
+        )
+
+    def test_deleted_review_is_excluded_from_recent_activity(self):
+        self._moderate()
+
+        response = self.client.get(self._profile_url())
+
+        self.assertEqual(response.data["recent_games"], [])
+
+    def test_deleted_review_cannot_be_edited_or_deleted_by_author(self):
+        self._moderate()
+        self._auth(self.alice)
+
+        patch = self.client.patch(
+            reverse("review-detail", kwargs={"pk": self.alice_review.pk}),
+            {"text": "Changed"},
+            format="json",
+        )
+        delete = self.client.delete(
+            reverse("review-detail", kwargs={"pk": self.alice_review.pk})
+        )
+
+        self.assertEqual(patch.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(delete.status_code, status.HTTP_404_NOT_FOUND)
+        self.alice_review.refresh_from_db()
+        self.assertEqual(self.alice_review.text, "Alice review")
+
+    def test_deleted_review_cannot_be_replied_to_or_stamped(self):
+        self._moderate(self.bob_review)
+        self._auth(self.carol)
+
+        reply = self.client.post(
+            reverse(
+                "review-replies",
+                kwargs={"review_id": self.bob_review.pk},
+            ),
+            {"text": "Too late"},
+            format="json",
+        )
+        stamp = self.client.post(
+            reverse(
+                "review-stamps",
+                kwargs={"review_id": self.bob_review.pk},
+            ),
+            {"stamp": self.stamp.pk},
+            format="json",
+        )
+
+        self.assertEqual(reply.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(stamp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_reason_is_required_to_delete_a_review(self):
+        self._auth(self.moderator)
+
+        for payload in ({}, {"reason": ""}, {"reason": "ab"}, {"reason": "x" * 501}):
+            response = self.client.post(
+                reverse(
+                    "review-moderation",
+                    kwargs={"pk": self.alice_review.pk},
+                ),
+                payload,
+                format="json",
+            )
+
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("reason", response.data)
+
+        self.alice_review.refresh_from_db()
+        self.assertIsNone(self.alice_review.deleted_at)
+
+    def test_regular_user_cannot_delete_a_review(self):
+        self._auth(self.bob)
+
+        response = self.client.post(
+            reverse(
+                "review-moderation",
+                kwargs={"pk": self.alice_review.pk},
+            ),
+            {"reason": "Spam"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.alice_review.refresh_from_db()
+        self.assertIsNone(self.alice_review.deleted_at)
+
+    def test_anonymous_user_cannot_delete_a_review(self):
+        response = self.client.post(
+            reverse(
+                "review-moderation",
+                kwargs={"pk": self.alice_review.pk},
+            ),
+            {"reason": "Spam"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_unknown_or_already_deleted_review_returns_404(self):
+        self._auth(self.moderator)
+        unknown = self.client.post(
+            reverse("review-moderation", kwargs={"pk": 999999}),
+            {"reason": "Spam"},
+            format="json",
+        )
+        self._moderate()
+        repeated = self._moderate()
+
+        self.assertEqual(unknown.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(repeated.status_code, status.HTTP_404_NOT_FOUND)
+
+    # Blocking profiles
+
+    def test_moderator_blocks_a_user_with_reason(self):
+        response = self._block()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        profile = Profile.objects.get(user=self.alice)
+        self.assertIsNotNone(profile.blocked_at)
+        self.assertEqual(profile.blocked_by, self.moderator)
+        self.assertEqual(profile.block_reason, "Spam")
+        self.assertTrue(response.data["is_blocked"])
+        self.assertEqual(response.data["block_reason"], "Spam")
+
+    def test_reason_is_required_to_block(self):
+        self._auth(self.moderator)
+
+        for payload in ({}, {"reason": ""}, {"reason": "ab"}, {"reason": "x" * 501}):
+            response = self.client.post(
+                reverse("user-block", kwargs={"username": "alice"}),
+                payload,
+                format="json",
+            )
+
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("reason", response.data)
+
+        self.assertFalse(Profile.objects.filter(user=self.alice).exists())
+
+    def test_regular_user_cannot_block(self):
+        self._auth(self.bob)
+
+        response = self.client.post(
+            reverse("user-block", kwargs={"username": "alice"}),
+            {"reason": "Spam"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertFalse(Profile.objects.filter(user=self.alice).exists())
+
+    def test_anonymous_user_cannot_block(self):
+        response = self.client.post(
+            reverse("user-block", kwargs={"username": "alice"}),
+            {"reason": "Spam"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_moderators_cannot_be_blocked(self):
+        self._auth(self.moderator)
+
+        target = self.client.post(
+            reverse(
+                "user-block",
+                kwargs={"username": self.other_moderator.username},
+            ),
+            {"reason": "Spam"},
+            format="json",
+        )
+        own = self.client.post(
+            reverse(
+                "user-block",
+                kwargs={"username": self.moderator.username},
+            ),
+            {"reason": "Spam"},
+            format="json",
+        )
+
+        self.assertEqual(target.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("Moderators", target.data["detail"])
+        self.assertEqual(own.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("yourself", own.data["detail"])
+
+    def test_unknown_or_inactive_user_cannot_be_blocked(self):
+        self._auth(self.moderator)
+        unknown = self.client.post(
+            reverse("user-block", kwargs={"username": "no-such-user"}),
+            {"reason": "Spam"},
+            format="json",
+        )
+        self.alice.is_active = False
+        self.alice.save(update_fields=["is_active"])
+        inactive = self.client.post(
+            reverse("user-block", kwargs={"username": "alice"}),
+            {"reason": "Spam"},
+            format="json",
+        )
+
+        self.assertEqual(unknown.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(inactive.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_already_blocked_user_returns_400(self):
+        self._block()
+        response = self._block(reason="Another reason")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        profile = Profile.objects.get(user=self.alice)
+        self.assertEqual(profile.block_reason, "Spam")
+
+    def test_public_profile_shows_the_badge_but_hides_the_reason(self):
+        self._block()
+        self.client.force_authenticate(user=None)
+
+        public = self.client.get(self._profile_url())
+        self.assertTrue(public.data["is_blocked"])
+        self.assertIsNone(public.data["block_reason"])
+
+        self._auth(self.bob)
+        stranger = self.client.get(self._profile_url())
+        self.assertIsNone(stranger.data["block_reason"])
+
+        self._auth(self.alice)
+        owner = self.client.get(self._profile_url())
+        self.assertEqual(owner.data["block_reason"], "Spam")
+
+        self._auth(self.moderator)
+        moderator = self.client.get(self._profile_url())
+        self.assertEqual(moderator.data["block_reason"], "Spam")
+
+    def test_login_reports_the_blocked_state(self):
+        self._block()
+
+        response = self.client.post(
+            reverse("auth-login"),
+            {"username": "alice", "password": "Str0ng-Passw0rd!"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data["user"]["is_blocked"])
+
+    def test_blocked_user_keeps_read_access(self):
+        self._block()
+        self._auth(self.alice)
+
+        self.assertEqual(
+            self.client.get(reverse("game-list")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("game-detail", kwargs={"slug": self.game.slug})
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(self._profile_url()).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(self._reviews_url()).status_code,
+            status.HTTP_200_OK,
+        )
+
+    def test_blocked_user_cannot_write_reviews(self):
+        self._block()
+        self._auth(self.alice)
+
+        create = self.client.post(
+            self._reviews_url(self.other_game),
+            {"rating": 5, "text": "New review"},
+            format="json",
+        )
+        patch = self.client.patch(
+            reverse("review-detail", kwargs={"pk": self.alice_review.pk}),
+            {"text": "Changed"},
+            format="json",
+        )
+        delete = self.client.delete(
+            reverse("review-detail", kwargs={"pk": self.alice_review.pk})
+        )
+
+        self.assertEqual(create.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(patch.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(delete.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_blocked_user_cannot_write_replies(self):
+        self._block()
+        self._auth(self.alice)
+
+        create = self.client.post(
+            reverse(
+                "review-replies",
+                kwargs={"review_id": self.bob_review.pk},
+            ),
+            {"text": "New reply"},
+            format="json",
+        )
+        patch = self.client.patch(
+            reverse("reply-detail", kwargs={"pk": self.alice_reply.pk}),
+            {"text": "Changed"},
+            format="json",
+        )
+        delete = self.client.delete(
+            reverse("reply-detail", kwargs={"pk": self.alice_reply.pk})
+        )
+
+        self.assertEqual(create.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(patch.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(delete.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_blocked_user_cannot_write_stamps(self):
+        self._block()
+        self._auth(self.alice)
+
+        create = self.client.post(
+            reverse(
+                "review-stamps",
+                kwargs={"review_id": self.bob_review.pk},
+            ),
+            {"stamp": self.stamp.pk},
+            format="json",
+        )
+        delete = self.client.delete(
+            reverse(
+                "review-stamp-detail",
+                kwargs={
+                    "review_id": self.bob_review.pk,
+                    "stamp_id": self.stamp.pk,
+                },
+            )
+        )
+
+        self.assertEqual(create.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(delete.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_blocked_user_cannot_change_the_profile(self):
+        self._block()
+        self._auth(self.alice)
+
+        bio = self.client.patch(
+            reverse("profile-detail"),
+            {"bio": "Changed"},
+            format="json",
+        )
+        avatar_upload = self.client.patch(
+            reverse("profile-avatar"),
+            {"avatar": "x"},
+            format="json",
+        )
+        avatar_reset = self.client.delete(reverse("profile-avatar"))
+        add_game = self.client.post(
+            reverse("profile-games"),
+            {"game": self.other_game.pk, "kind": UserGame.FAVORITE},
+            format="json",
+        )
+        remove_game = self.client.delete(
+            reverse(
+                "profile-game-detail",
+                kwargs={"kind": UserGame.FAVORITE, "slug": self.game.slug},
+            )
+        )
+
+        self.assertEqual(bio.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(avatar_upload.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(avatar_reset.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(add_game.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(remove_game.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_blocking_does_not_hide_existing_reviews(self):
+        self._block()
+        self.client.force_authenticate(user=None)
+
+        response = self.client.get(self._reviews_url())
+
+        self.assertIn(
+            self.alice_review.pk,
+            [item["id"] for item in response.data["results"]],
+        )
+
+    def test_unblock_restores_writes(self):
+        self._block()
+        response = self._unblock()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(response.data["is_blocked"])
+        self.assertIsNone(response.data["block_reason"])
+        profile = Profile.objects.get(user=self.alice)
+        self.assertIsNone(profile.blocked_at)
+        self.assertIsNone(profile.blocked_by)
+        self.assertEqual(profile.block_reason, "")
+
+        self._auth(self.alice)
+        create = self.client.post(
+            self._reviews_url(self.other_game),
+            {"rating": 5, "text": "New review"},
+            format="json",
+        )
+        bio = self.client.patch(
+            reverse("profile-detail"),
+            {"bio": "Available again"},
+            format="json",
+        )
+
+        self.assertEqual(create.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(bio.status_code, status.HTTP_200_OK)
+
+    def test_unblock_is_idempotent(self):
+        response = self._unblock()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(response.data["is_blocked"])
+
+    def test_regular_user_cannot_unblock(self):
+        self._block()
+        self._auth(self.bob)
+
+        response = self.client.post(
+            reverse("user-unblock", kwargs={"username": "alice"})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)

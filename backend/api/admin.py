@@ -62,9 +62,10 @@ class StampAdmin(admin.ModelAdmin):
 
 @admin.register(Profile)
 class ProfileAdmin(admin.ModelAdmin):
-    list_display = ("user", "avatar", "bio", "updated_at")
+    list_display = ("user", "avatar", "bio", "blocked_at", "blocked_by", "updated_at")
+    list_filter = ("blocked_at",)
     search_fields = ("user__username", "user__email")
-    list_select_related = ("user",)
+    list_select_related = ("user", "blocked_by")
 
 
 @admin.register(UserGame)
@@ -89,10 +90,18 @@ class UserGameAdmin(admin.ModelAdmin):
 
 @admin.register(Review)
 class ReviewAdmin(admin.ModelAdmin):
-    list_display = ("game", "author", "rating", "created_at")
-    list_filter = ("rating", "created_at")
+    list_display = (
+        "game",
+        "author",
+        "rating",
+        "created_at",
+        "deleted_at",
+        "deleted_by",
+    )
+    list_filter = ("rating", "created_at", "deleted_at")
     search_fields = ("game__title", "author__username", "text")
-    list_select_related = ("game", "author")
+    list_select_related = ("game", "author", "deleted_by")
+    readonly_fields = ("deleted_at", "deleted_by", "deletion_reason")
 
 
 @admin.register(ReviewReply)

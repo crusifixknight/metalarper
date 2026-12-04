@@ -15,11 +15,14 @@ from .views import (
     RegisterView,
     ReplyDetailView,
     ReviewDetailView,
+    ReviewModerationView,
     ReviewReplyCreateView,
     ReviewStampCreateView,
     ReviewStampDeleteView,
     StampViewSet,
+    UserBlockView,
     UserProfileView,
+    UserUnblockView,
 )
 
 router = DefaultRouter()
@@ -60,9 +63,24 @@ urlpatterns = router.urls + [
         name="review-stamp-detail",
     ),
     path(
+        "reviews/<int:pk>/moderation/",
+        ReviewModerationView.as_view(),
+        name="review-moderation",
+    ),
+    path(
         "users/<str:username>/",
         UserProfileView.as_view(),
         name="user-profile",
+    ),
+    path(
+        "users/<str:username>/block/",
+        UserBlockView.as_view(),
+        name="user-block",
+    ),
+    path(
+        "users/<str:username>/unblock/",
+        UserUnblockView.as_view(),
+        name="user-unblock",
     ),
     path(
         "profile/games/",

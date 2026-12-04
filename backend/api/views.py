@@ -1,7 +1,8 @@
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
-from django.db.models import Avg, Count, OuterRef, Prefetch, Subquery
+from django.db.models import Avg, Count, OuterRef, Prefetch, Q, Subquery
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from PIL import Image, UnidentifiedImageError
 from rest_framework import generics, status, viewsets
@@ -30,12 +31,14 @@ from .models import (
     Stamp,
     UserGame,
 )
+from .permissions import IsModerator, IsNotBlocked, is_moderator
 from .serializers import (
     DeveloperSerializer,
     GameSerializer,
     GameWriteSerializer,
     GenreSerializer,
     LoginSerializer,
+    ModerationReasonSerializer,
     ProfileBioSerializer,
     ProfileGameEntrySerializer,
     ProfileGameSerializer,
@@ -68,14 +71,14 @@ class GameViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         average_rating = (
-            Review.objects.filter(game=OuterRef("pk"))
+            Review.objects.filter(game=OuterRef("pk"), deleted_at__isnull=True)
             .order_by()
             .values("game")
             .annotate(value=Avg("rating"))
             .values("value")[:1]
         )
         reviews_total = (
-            Review.objects.filter(game=OuterRef("pk"))
+            Review.objects.filter(game=OuterRef("pk"), deleted_at__isnull=True)
             .order_by()
             .values("game")
             .annotate(value=Count("pk"))
@@ -194,7 +197,7 @@ class GameReviewListCreateView(generics.ListCreateAPIView):
 
     def get_permissions(self):
         if self.request.method == "POST":
-            return [IsAuthenticated()]
+            return [IsAuthenticated(), IsNotBlocked()]
         return [AllowAny()]
 
     def get_game(self):
@@ -203,10 +206,19 @@ class GameReviewListCreateView(generics.ListCreateAPIView):
         return self._game
 
     def get_queryset(self):
-        return (
-            Review.objects.filter(game=self.get_game())
-            .select_related("author__profile")
-            .prefetch_related("replies__author__profile", "stamp_marks__stamp")
+        queryset = Review.objects.filter(game=self.get_game())
+
+        if self.request.user.is_authenticated:
+            # The author keeps seeing their own moderated review to learn the
+            # reason; everybody else only sees active reviews.
+            queryset = queryset.filter(
+                Q(deleted_at__isnull=True) | Q(author=self.request.user)
+            )
+        else:
+            queryset = queryset.filter(deleted_at__isnull=True)
+
+        return queryset.select_related("author__profile").prefetch_related(
+            "replies__author__profile", "stamp_marks__stamp"
         )
 
     def create(self, request, *args, **kwargs):
@@ -239,12 +251,13 @@ class ReviewDetailView(generics.RetrieveUpdateDestroyAPIView):
     """Edit or delete your own review; other users' reviews are invisible."""
 
     serializer_class = ReviewSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsNotBlocked]
     http_method_names = ["patch", "delete", "head", "options"]
 
     def get_queryset(self):
         return Review.objects.filter(
             author=self.request.user,
+            deleted_at__isnull=True,
         ).select_related("author__profile")
 
 
@@ -256,12 +269,12 @@ class ReviewReplyCreateView(generics.CreateAPIView):
     """
 
     serializer_class = ReplySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsNotBlocked]
 
     def get_review(self):
         if not hasattr(self, "_review"):
             self._review = get_object_or_404(
-                Review, pk=self.kwargs["review_id"]
+                Review, pk=self.kwargs["review_id"], deleted_at__isnull=True
             )
         return self._review
 
@@ -273,7 +286,7 @@ class ReplyDetailView(generics.RetrieveUpdateDestroyAPIView):
     """Edit or delete your own reply; other users' replies are invisible."""
 
     serializer_class = ReplySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsNotBlocked]
     http_method_names = ["patch", "delete", "head", "options"]
 
     def get_queryset(self):
@@ -289,10 +302,12 @@ class ReviewStampCreateView(APIView):
     installation instead of toggling.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsNotBlocked]
 
     def post(self, request, review_id):
-        review = get_object_or_404(Review, pk=review_id)
+        review = get_object_or_404(
+            Review, pk=review_id, deleted_at__isnull=True
+        )
         if review.author_id == request.user.pk:
             return Response(
                 {"detail": "You cannot stamp your own review."},
@@ -324,10 +339,12 @@ class ReviewStampCreateView(APIView):
 class ReviewStampDeleteView(APIView):
     """Remove one of your own stamp installations from a review."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsNotBlocked]
 
     def delete(self, request, review_id, stamp_id):
-        review = get_object_or_404(Review, pk=review_id)
+        review = get_object_or_404(
+            Review, pk=review_id, deleted_at__isnull=True
+        )
         mark = (
             ReviewStamp.objects.filter(
                 review=review,
@@ -372,7 +389,7 @@ class UserProfileView(generics.RetrieveAPIView):
 class ProfileGameCreateView(APIView):
     """Add a game to one of the current user's profile lists."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsNotBlocked]
 
     def post(self, request):
         serializer = ProfileGameSerializer(data=request.data)
@@ -419,7 +436,7 @@ class ProfileGameDeleteView(APIView):
     frontend can use the same action for an add/remove toggle.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsNotBlocked]
 
     def delete(self, request, kind, slug):
         if kind not in dict(UserGame.KIND_CHOICES):
@@ -439,7 +456,7 @@ class ProfileGameDeleteView(APIView):
 class ProfileUpdateView(APIView):
     """Update the current user's public profile text."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsNotBlocked]
 
     def patch(self, request):
         serializer = ProfileBioSerializer(data=request.data)
@@ -470,7 +487,7 @@ class ProfileAvatarView(APIView):
     huge upload is rejected cheaply.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsNotBlocked]
     parser_classes = [MultiPartParser, FormParser]
 
     def _profile_response(self, request):
@@ -528,6 +545,103 @@ class ProfileAvatarView(APIView):
             profile.save()
 
         return self._profile_response(request)
+
+
+class ReviewModerationView(APIView):
+    """Soft-delete another user's review with a mandatory reason.
+
+    The row stays in the database so the author can see why it was removed;
+    public lists and the game aggregates exclude it.
+    """
+
+    permission_classes = [IsAuthenticated, IsModerator]
+
+    def post(self, request, pk):
+        review = get_object_or_404(Review, pk=pk, deleted_at__isnull=True)
+        serializer = ModerationReasonSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        review.deleted_at = timezone.now()
+        review.deleted_by = request.user
+        review.deletion_reason = serializer.validated_data["reason"]
+        review.save(
+            update_fields=["deleted_at", "deleted_by", "deletion_reason"]
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class UserBlockView(APIView):
+    """Block a non-moderator profile; the reason is mandatory."""
+
+    permission_classes = [IsAuthenticated, IsModerator]
+
+    def post(self, request, username):
+        user = get_object_or_404(User, username=username, is_active=True)
+
+        if user.pk == request.user.pk:
+            return Response(
+                {"detail": "You cannot block yourself."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if is_moderator(user):
+            return Response(
+                {"detail": "Moderators cannot be blocked."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = ModerationReasonSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        profile, _ = Profile.objects.get_or_create(user=user)
+        if profile.blocked_at is not None:
+            return Response(
+                {"detail": "User is already blocked."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        profile.blocked_at = timezone.now()
+        profile.blocked_by = request.user
+        profile.block_reason = serializer.validated_data["reason"]
+        profile.save(
+            update_fields=[
+                "blocked_at",
+                "blocked_by",
+                "block_reason",
+                "updated_at",
+            ]
+        )
+
+        return Response(
+            ProfileSerializer(user, context={"request": request}).data
+        )
+
+
+class UserUnblockView(APIView):
+    """Lift a block; idempotent for profiles that are not blocked."""
+
+    permission_classes = [IsAuthenticated, IsModerator]
+
+    def post(self, request, username):
+        user = get_object_or_404(User, username=username, is_active=True)
+        profile = getattr(user, "profile", None)
+
+        if profile is not None and profile.blocked_at is not None:
+            profile.blocked_at = None
+            profile.blocked_by = None
+            profile.block_reason = ""
+            profile.save(
+                update_fields=[
+                    "blocked_at",
+                    "blocked_by",
+                    "block_reason",
+                    "updated_at",
+                ]
+            )
+
+        return Response(
+            ProfileSerializer(user, context={"request": request}).data
+        )
 
 
 class RegisterView(APIView):

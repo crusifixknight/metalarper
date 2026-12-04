@@ -140,6 +140,21 @@ class Review(models.Model):
     )
     created_at = models.DateTimeField("создан", auto_now_add=True)
     updated_at = models.DateTimeField("обновлён", auto_now=True)
+    deleted_at = models.DateTimeField("удалён", null=True, blank=True)
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="удалил модератор",
+        related_name="moderated_reviews",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+    )
+    deletion_reason = models.TextField(
+        "причина удаления",
+        max_length=500,
+        blank=True,
+        default="",
+    )
 
     class Meta:
         ordering = ["-created_at", "-id"]
@@ -264,6 +279,21 @@ class Profile(models.Model):
     )
     bio = models.TextField(
         "о себе",
+        max_length=500,
+        blank=True,
+        default="",
+    )
+    blocked_at = models.DateTimeField("заблокирован", null=True, blank=True)
+    blocked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="заблокировал",
+        related_name="blocked_profiles",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+    )
+    block_reason = models.TextField(
+        "причина блокировки",
         max_length=500,
         blank=True,
         default="",

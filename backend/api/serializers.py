@@ -8,6 +8,7 @@ from rest_framework.exceptions import AuthenticationFailed
 
 from . import services
 from .models import Developer, Game, Genre, Review, ReviewReply, Stamp, UserGame
+from .permissions import is_blocked, is_moderator
 
 User = get_user_model()
 
@@ -22,22 +23,21 @@ def avatar_url(user, request):
     return request.build_absolute_uri(url) if request is not None else url
 
 
-def is_moderator(user) -> bool:
-    """Whether the user may edit game cards through the API/admin.
-
-    The role is the real permission, not a separate flag: the «Модераторы»
-    group grants ``api.change_game`` and superusers have it implicitly.
-    """
-    return bool(user.is_active and user.has_perm("api.change_game"))
-
-
 class UserSerializer(serializers.ModelSerializer):
     avatar = serializers.SerializerMethodField()
     is_moderator = serializers.SerializerMethodField()
+    is_blocked = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ("id", "username", "email", "avatar", "is_moderator")
+        fields = (
+            "id",
+            "username",
+            "email",
+            "avatar",
+            "is_moderator",
+            "is_blocked",
+        )
         read_only_fields = fields
 
     def get_avatar(self, obj):
@@ -45,6 +45,9 @@ class UserSerializer(serializers.ModelSerializer):
 
     def get_is_moderator(self, obj):
         return is_moderator(obj)
+
+    def get_is_blocked(self, obj):
+        return is_blocked(obj)
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -315,6 +318,7 @@ class ReviewSerializer(serializers.ModelSerializer):
     rating = serializers.IntegerField(min_value=0, max_value=5)
     replies = ReplySerializer(many=True, read_only=True)
     stamps = serializers.SerializerMethodField()
+    is_deleted = serializers.SerializerMethodField()
 
     class Meta:
         model = Review
@@ -323,12 +327,24 @@ class ReviewSerializer(serializers.ModelSerializer):
             "author",
             "rating",
             "text",
+            "is_deleted",
+            "deletion_reason",
             "replies",
             "stamps",
             "created_at",
             "updated_at",
         )
-        read_only_fields = ("id", "author", "created_at", "updated_at")
+        read_only_fields = (
+            "id",
+            "author",
+            "is_deleted",
+            "deletion_reason",
+            "created_at",
+            "updated_at",
+        )
+
+    def get_is_deleted(self, obj):
+        return obj.deleted_at is not None
 
     def get_stamps(self, obj):
         """Group stamp installations into `{id, emoji, text, count, by_me}`."""
@@ -364,6 +380,9 @@ class ProfileSerializer(serializers.ModelSerializer):
     id = serializers.IntegerField(source="pk", read_only=True)
     avatar = serializers.SerializerMethodField()
     bio = serializers.SerializerMethodField()
+    is_moderator = serializers.SerializerMethodField()
+    is_blocked = serializers.SerializerMethodField()
+    block_reason = serializers.SerializerMethodField()
     favorite_games = serializers.SerializerMethodField()
     recent_games = serializers.SerializerMethodField()
 
@@ -375,6 +394,9 @@ class ProfileSerializer(serializers.ModelSerializer):
             "date_joined",
             "avatar",
             "bio",
+            "is_moderator",
+            "is_blocked",
+            "block_reason",
             "favorite_games",
             "recent_games",
         )
@@ -386,6 +408,29 @@ class ProfileSerializer(serializers.ModelSerializer):
     def get_bio(self, obj):
         profile = getattr(obj, "profile", None)
         return profile.bio if profile is not None else ""
+
+    def get_is_moderator(self, obj):
+        return is_moderator(obj)
+
+    def get_is_blocked(self, obj):
+        return is_blocked(obj)
+
+    def get_block_reason(self, obj):
+        """The reason is private to the owner and the moderators."""
+        profile = getattr(obj, "profile", None)
+        if profile is None or profile.blocked_at is None:
+            return None
+
+        request = self.context.get("request")
+        viewer = getattr(request, "user", None)
+
+        if viewer is None or not viewer.is_authenticated:
+            return None
+
+        if viewer.pk == obj.pk or is_moderator(viewer):
+            return profile.block_reason
+
+        return None
 
     def _games(self, obj, kind):
         entries = getattr(obj, "game_entries", None)
@@ -411,7 +456,7 @@ class ProfileSerializer(serializers.ModelSerializer):
         user reviewed it more than once in the past.
         """
         latest = (
-            Review.objects.filter(author=obj)
+            Review.objects.filter(author=obj, deleted_at__isnull=True)
             .values("game_id")
             .annotate(last=Max("created_at"))
             .order_by("-last", "-game_id")[: self.RECENT_LIMIT]
@@ -431,6 +476,16 @@ class ProfileBioSerializer(serializers.Serializer):
         max_length=500,
         allow_blank=True,
         required=False,
+        trim_whitespace=True,
+    )
+
+
+class ModerationReasonSerializer(serializers.Serializer):
+    """Mandatory explanation attached to a moderator action."""
+
+    reason = serializers.CharField(
+        min_length=3,
+        max_length=500,
         trim_whitespace=True,
     )
 
