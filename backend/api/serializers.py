@@ -7,7 +7,16 @@ from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 
 from . import services
-from .models import Developer, Game, Genre, Review, ReviewReply, Stamp, UserGame
+from .models import (
+    Developer,
+    Game,
+    Genre,
+    Review,
+    ReviewReply,
+    RuleSection,
+    Stamp,
+    UserGame,
+)
 from .permissions import is_blocked, is_moderator
 
 User = get_user_model()
@@ -304,6 +313,15 @@ class StampSerializer(serializers.ModelSerializer):
     class Meta:
         model = Stamp
         fields = ("id", "emoji", "text")
+        read_only_fields = fields
+
+
+class RuleSectionSerializer(serializers.ModelSerializer):
+    """One public section of the site rules page."""
+
+    class Meta:
+        model = RuleSection
+        fields = ("id", "title", "body", "order", "updated_at")
         read_only_fields = fields
 
 

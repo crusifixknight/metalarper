@@ -19,6 +19,7 @@ from .views import (
     ReviewReplyCreateView,
     ReviewStampCreateView,
     ReviewStampDeleteView,
+    RuleListView,
     StampViewSet,
     UserBlockView,
     UserProfileView,
@@ -32,6 +33,7 @@ router.register("developers", DeveloperViewSet, basename="developer")
 router.register("stamps", StampViewSet, basename="stamp")
 
 urlpatterns = router.urls + [
+    path("rules/", RuleListView.as_view(), name="rule-list"),
     path(
         "games/<slug:slug>/reviews/",
         GameReviewListCreateView.as_view(),
