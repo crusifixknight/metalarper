@@ -29,6 +29,7 @@ from .models import (
     Review,
     ReviewReply,
     ReviewStamp,
+    RuleSection,
     Stamp,
     SteamSnapshot,
     UserGame,
@@ -3553,3 +3554,80 @@ class ModerationApiTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+class RuleApiTests(APITestCase):
+    """The site rules page is a public read-only list of admin sections."""
+
+    def _url(self):
+        return reverse("rule-list")
+
+    def test_rules_are_public_and_empty_by_default(self):
+        response = self.client.get(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+    def test_rules_are_ordered_by_order_then_id(self):
+        third = RuleSection.objects.create(
+            title="Third", body="Body", order=20
+        )
+        first = RuleSection.objects.create(
+            title="First", body="Body", order=10
+        )
+        second = RuleSection.objects.create(
+            title="Second", body="Body", order=10
+        )
+
+        response = self.client.get(self._url())
+
+        self.assertEqual(
+            [item["id"] for item in response.data],
+            [first.pk, second.pk, third.pk],
+        )
+
+    def test_rule_fields_and_plain_text_body(self):
+        body = "Первый абзац.\n\nВторой абзац.\nСтрока без пустой строки."
+        section = RuleSection.objects.create(
+            title="Общие правила",
+            body=body,
+            order=1,
+        )
+
+        response = self.client.get(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        item = response.data[0]
+        self.assertEqual(item["id"], section.pk)
+        self.assertEqual(item["title"], "Общие правила")
+        self.assertEqual(item["body"], body)
+        self.assertEqual(item["order"], 1)
+        self.assertIn("updated_at", item)
+
+    def test_rules_are_read_only(self):
+        RuleSection.objects.create(title="Правило", body="Текст", order=1)
+
+        create = self.client.post(
+            self._url(), {"title": "New", "body": "Text"}, format="json"
+        )
+        update = self.client.put(
+            self._url(), {"title": "New", "body": "Text"}, format="json"
+        )
+        delete = self.client.delete(self._url())
+
+        self.assertEqual(create.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        self.assertEqual(update.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        self.assertEqual(delete.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        self.assertEqual(RuleSection.objects.count(), 1)
+
+    def test_updating_a_rule_changes_the_public_body(self):
+        section = RuleSection.objects.create(
+            title="Правило", body="Старый текст", order=1
+        )
+        section.body = "Новый текст"
+        section.save(update_fields=["body", "updated_at"])
+
+        response = self.client.get(self._url())
+
+        self.assertEqual(response.data[0]["body"], "Новый текст")

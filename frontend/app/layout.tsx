@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import AuthStatus, {
   AuthStatusSkeleton,
 } from "@/components/auth/AuthStatus";
+import SiteFooter from "@/components/SiteFooter";
 
 import "./globals.css";
 
@@ -45,6 +46,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           </div>
         </header>
         {children}
+        <SiteFooter />
       </body>
     </html>
   );
