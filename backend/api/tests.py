@@ -130,7 +130,7 @@ class GameFilterTests(APITestCase):
         response = self.client.get(reverse("game-list"), {"genres": "rpg"})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data["results"]), 3)
-        # проверка отсутствия дублей
+        # The filtered result must not contain duplicate rows.
         self.assertEqual(
             len(response.data["results"]),
             len({item["id"] for item in response.data["results"]}),
@@ -171,8 +171,8 @@ class GameFilterTests(APITestCase):
         self.assertEqual(self._titles(response), {"Elden Ring"})
 
     def test_pagination_preserves_filters(self):
-        # PAGE_SIZE = 12, поэтому чтобы проверить next, нужно > 12 игр.
-        # Здесь проверяем, что count и results согласованы при фильтре.
+        # PAGE_SIZE = 12, so checking "next" needs more than 12 games.
+        # This verifies that count and results stay consistent under a filter.
         response = self.client.get(
             reverse("game-list"), {"genres": "rpg"}
         )
@@ -3553,3 +3553,230 @@ class ModerationApiTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+class DeveloperProfileTests(APITestCase):
+    """Studio profile lists developed and published games."""
+
+    def setUp(self):
+        self.studio = Developer.objects.create(name="Studio")
+        self.other = Developer.objects.create(name="Other Studio")
+
+        self.first = Game.objects.create(
+            title="Alpha", release_year=2001, developer=self.studio
+        )
+        self.second = Game.objects.create(
+            title="Beta",
+            release_year=2002,
+            developer=self.studio,
+            publisher=self.studio,
+        )
+        self.third = Game.objects.create(
+            title="Gamma",
+            release_year=2003,
+            developer=self.other,
+            publisher=self.studio,
+        )
+        Game.objects.create(
+            title="Delta", release_year=2004, developer=self.other
+        )
+
+    def _detail_url(self, developer=None):
+        developer = developer or self.studio
+        return reverse("developer-detail", kwargs={"slug": developer.slug})
+
+    def test_profile_lists_developed_and_published_games(self):
+        response = self.client.get(self._detail_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["name"], "Studio")
+        self.assertEqual(
+            [game["title"] for game in response.data["developed_games"]],
+            ["Alpha", "Beta"],
+        )
+        self.assertEqual(
+            [game["title"] for game in response.data["published_games"]],
+            ["Beta", "Gamma"],
+        )
+
+    def test_self_published_game_is_in_both_lists(self):
+        response = self.client.get(self._detail_url())
+
+        developed = {game["id"] for game in response.data["developed_games"]}
+        published = {game["id"] for game in response.data["published_games"]}
+
+        self.assertIn(self.second.pk, developed)
+        self.assertIn(self.second.pk, published)
+
+    def test_profile_games_use_brief_shape(self):
+        response = self.client.get(self._detail_url())
+
+        game = response.data["developed_games"][0]
+
+        self.assertEqual(
+            set(game), {"id", "title", "slug", "release_year", "cover"}
+        )
+
+    def test_profile_of_studio_without_games_is_empty(self):
+        empty = Developer.objects.create(name="Empty Studio")
+
+        response = self.client.get(self._detail_url(empty))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["developed_games"], [])
+        self.assertEqual(response.data["published_games"], [])
+
+    def test_directory_list_has_no_game_lists(self):
+        response = self.client.get(reverse("developer-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data["results"])
+        for developer in response.data["results"]:
+            self.assertNotIn("developed_games", developer)
+            self.assertNotIn("published_games", developer)
+
+    def test_unknown_slug_returns_404(self):
+        response = self.client.get(
+            reverse("developer-detail", kwargs={"slug": "unknown"})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class GamePublisherTests(APITestCase):
+    """The publisher is an optional studio linked to a game."""
+
+    def setUp(self):
+        self.developer = Developer.objects.create(name="Studio")
+        self.publisher = Developer.objects.create(name="Publisher")
+        self.game = Game.objects.create(
+            title="Existing Game",
+            release_year=2001,
+            developer=self.developer,
+        )
+
+        self.moderator = User.objects.create_user(username="moderator")
+        self.moderator.groups.add(Group.objects.get(name=MODERATOR_GROUP))
+
+        self.list_url = reverse("game-list")
+
+    def _detail_url(self, game=None):
+        game = game or self.game
+        return reverse("game-detail", kwargs={"slug": game.slug})
+
+    def _create_payload(self, **overrides):
+        return {
+            "title": "New Game",
+            "release_year": 2020,
+            "developer": self.developer.pk,
+            **overrides,
+        }
+
+    def _find_in_list(self, game_id):
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return next(
+            item for item in response.data["results"] if item["id"] == game_id
+        )
+
+    def test_publisher_is_null_without_publication(self):
+        detail = self.client.get(self._detail_url())
+
+        self.assertIsNone(detail.data["publisher"])
+        self.assertIsNone(self._find_in_list(self.game.pk)["publisher"])
+
+    def test_publisher_is_nested_when_set(self):
+        self.game.publisher = self.publisher
+        self.game.save()
+
+        detail = self.client.get(self._detail_url())
+
+        expected = {
+            "id": self.publisher.pk,
+            "name": self.publisher.name,
+            "slug": self.publisher.slug,
+        }
+        self.assertEqual(detail.data["publisher"], expected)
+        self.assertEqual(
+            self._find_in_list(self.game.pk)["publisher"], expected
+        )
+
+    def test_create_without_publisher(self):
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.post(
+            self.list_url, self._create_payload(), format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertIsNone(response.data["publisher"])
+        self.assertIsNone(Game.objects.get(title="New Game").publisher)
+
+    def test_moderator_sets_publisher_on_create(self):
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.post(
+            self.list_url,
+            self._create_payload(publisher=self.publisher.pk),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["publisher"]["id"], self.publisher.pk)
+        self.assertEqual(
+            Game.objects.get(title="New Game").publisher, self.publisher
+        )
+
+    def test_patch_changes_publisher(self):
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.patch(
+            self._detail_url(),
+            {"publisher": self.publisher.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["publisher"]["id"], self.publisher.pk)
+        self.game.refresh_from_db()
+        self.assertEqual(self.game.publisher, self.publisher)
+
+    def test_patch_without_publisher_keeps_it(self):
+        self.game.publisher = self.publisher
+        self.game.save()
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.patch(
+            self._detail_url(), {"title": "Renamed"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.game.refresh_from_db()
+        self.assertEqual(self.game.title, "Renamed")
+        self.assertEqual(self.game.publisher, self.publisher)
+
+    def test_patch_clears_publisher(self):
+        self.game.publisher = self.publisher
+        self.game.save()
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.patch(
+            self._detail_url(), {"publisher": None}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data["publisher"])
+        self.game.refresh_from_db()
+        self.assertIsNone(self.game.publisher)
+
+    def test_unknown_publisher_is_rejected(self):
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.post(
+            self.list_url,
+            self._create_payload(publisher=999999),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("publisher", response.data)

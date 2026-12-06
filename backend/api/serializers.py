@@ -141,8 +141,33 @@ class GameBriefSerializer(serializers.ModelSerializer):
         fields = ("id", "title", "slug", "release_year", "cover")
 
 
+class DeveloperDetailSerializer(DeveloperSerializer):
+    """Studio profile: games it developed and games it published."""
+
+    developed_games = serializers.SerializerMethodField()
+    published_games = serializers.SerializerMethodField()
+
+    class Meta(DeveloperSerializer.Meta):
+        fields = (
+            *DeveloperSerializer.Meta.fields,
+            "developed_games",
+            "published_games",
+        )
+
+    def get_developed_games(self, obj):
+        return GameBriefSerializer(
+            obj.games.all(), many=True, context=self.context
+        ).data
+
+    def get_published_games(self, obj):
+        return GameBriefSerializer(
+            obj.published_games.all(), many=True, context=self.context
+        ).data
+
+
 class GameSerializer(serializers.ModelSerializer):
     developer = DeveloperSerializer(read_only=True)
+    publisher = DeveloperSerializer(read_only=True)
     genres = GenreSerializer(many=True, read_only=True)
     steam = serializers.SerializerMethodField()
     related_games = serializers.SerializerMethodField()
@@ -158,6 +183,7 @@ class GameSerializer(serializers.ModelSerializer):
             "slug",
             "release_year",
             "developer",
+            "publisher",
             "genres",
             "description",
             "age_rating",
@@ -229,6 +255,11 @@ class GameWriteSerializer(serializers.ModelSerializer):
     developer = serializers.PrimaryKeyRelatedField(
         queryset=Developer.objects.all()
     )
+    publisher = serializers.PrimaryKeyRelatedField(
+        queryset=Developer.objects.all(),
+        required=False,
+        allow_null=True,
+    )
     genres = serializers.PrimaryKeyRelatedField(
         queryset=Genre.objects.all(),
         many=True,
@@ -247,6 +278,7 @@ class GameWriteSerializer(serializers.ModelSerializer):
             "slug",
             "release_year",
             "developer",
+            "publisher",
             "genres",
             "description",
             "age_rating",
@@ -470,7 +502,7 @@ class ProfileSerializer(serializers.ModelSerializer):
 
 
 class ProfileBioSerializer(serializers.Serializer):
-    """Payload for the owner's «о себе» field."""
+    """Payload for the owner's public bio field."""
 
     bio = serializers.CharField(
         max_length=500,

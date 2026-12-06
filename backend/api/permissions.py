@@ -1,7 +1,7 @@
 """Role and account-state checks shared by the API.
 
 The moderator role is a real Django permission (``api.change_game``), not a
-separate flag: the «Модераторы» group grants it and superusers have it
+separate flag: the moderator group grants it and superusers have it
 implicitly. A blocked profile keeps full read access but cannot write any
 user-generated content or change its own profile.
 """

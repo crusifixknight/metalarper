@@ -32,21 +32,34 @@ class GameAdmin(admin.ModelAdmin):
         "title",
         "release_year",
         "developer",
+        "publisher",
         "age_rating",
         "steam_appid",
         "created_at",
     )
-    list_filter = ("developer", "genres", "release_year")
+    list_filter = ("developer", "publisher", "genres", "release_year")
     search_fields = (
         "title",
         "developer__name",
+        "publisher__name",
         "genres__name",
         "=steam_appid",
     )
-    list_select_related = ("developer",)
+    list_select_related = ("developer", "publisher")
     filter_horizontal = ("genres", "related_games")
     fieldsets = (
-        (None, {"fields": ("title", "slug", "release_year", "developer")}),
+        (
+            None,
+            {
+                "fields": (
+                    "title",
+                    "slug",
+                    "release_year",
+                    "developer",
+                    "publisher",
+                )
+            },
+        ),
         ("Каталог", {"fields": ("genres", "related_games", "description", "age_rating", "cover")}),
         ("Steam", {"fields": ("steam_appid",)}),
     )

@@ -33,6 +33,7 @@ from .models import (
 )
 from .permissions import IsModerator, IsNotBlocked, is_moderator
 from .serializers import (
+    DeveloperDetailSerializer,
     DeveloperSerializer,
     GameSerializer,
     GameWriteSerializer,
@@ -58,7 +59,7 @@ class GameViewSet(viewsets.ModelViewSet):
     """Game catalog: public reads, moderator-only writes.
 
     Creating, changing and deleting a card requires the matching game model
-    permission (the «Модераторы» group grants them); reading stays public.
+    permission (the moderator group grants them); reading stays public.
     Steam data is served from the cache; stale snapshots are refreshed in the
     background so responses do not depend on the external service's speed.
     """
@@ -85,7 +86,9 @@ class GameViewSet(viewsets.ModelViewSet):
             .values("value")[:1]
         )
         return (
-            Game.objects.select_related("developer", "steam_snapshot")
+            Game.objects.select_related(
+                "developer", "publisher", "steam_snapshot"
+            )
             .prefetch_related("genres", "related_games")
             .annotate(
                 user_rating_avg=Subquery(average_rating),
@@ -170,12 +173,24 @@ class GenreViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class DeveloperViewSet(viewsets.ReadOnlyModelViewSet):
-    """Developer directory used by the filters."""
+    """Developer directory and studio profiles used by the filters."""
 
     queryset = Developer.objects.all()
     serializer_class = DeveloperSerializer
     permission_classes = [AllowAny]
     lookup_field = "slug"
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action == "retrieve":
+            # The profile lists every game of the studio, in both roles.
+            queryset = queryset.prefetch_related("games", "published_games")
+        return queryset
+
+    def get_serializer_class(self):
+        if self.action == "retrieve":
+            return DeveloperDetailSerializer
+        return DeveloperSerializer
 
 
 class StampViewSet(viewsets.ReadOnlyModelViewSet):
