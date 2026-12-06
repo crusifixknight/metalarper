@@ -110,6 +110,17 @@ export type ReviewStamp = {
   by_me: boolean;
 };
 
+/** One section of the public site rules page. */
+export type RuleSection = {
+  id: number;
+  title: string;
+  /** Plain text: blank lines separate paragraphs. */
+  body: string;
+  /** Admin-defined position; sections are returned already sorted. */
+  order: number;
+  updated_at: string;
+};
+
 /** A user review as returned by `/api/games/<slug>/reviews/`. */
 export type Review = {
   id: number;
@@ -358,6 +369,11 @@ export function getGameReviews(
 /** The public stamp catalog; small, so every page is collected. */
 export function getStamps(): Promise<Stamp[]> {
   return collectPages(request<Paginated<Stamp>>("/api/stamps/"));
+}
+
+/** Public site rules, ordered by the admin-defined position. */
+export function getRules(): Promise<RuleSection[]> {
+  return request<RuleSection[]>("/api/rules/");
 }
 
 /** Public profile with the favorite and recent game lists. */

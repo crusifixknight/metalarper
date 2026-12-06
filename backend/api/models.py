@@ -386,3 +386,30 @@ class SteamSnapshot(models.Model):
 
     def __str__(self):
         return f"Steam-данные: {self.game.title}"
+
+
+class RuleSection(models.Model):
+    """One section of the public site rules page.
+
+    Sections are managed in the Django admin and ordered by ``order``. The
+    body is plain text: blank lines separate paragraphs, line breaks are
+    preserved on the page.
+    """
+
+    title = models.CharField("заголовок", max_length=200)
+    body = models.TextField(
+        "текст",
+        max_length=5000,
+        help_text="Абзацы разделяйте пустой строкой; переносы строк сохранятся.",
+    )
+    order = models.PositiveIntegerField("порядок", default=0)
+    created_at = models.DateTimeField("создан", auto_now_add=True)
+    updated_at = models.DateTimeField("обновлён", auto_now=True)
+
+    class Meta:
+        ordering = ["order", "id"]
+        verbose_name = "раздел правил"
+        verbose_name_plural = "правила сайта"
+
+    def __str__(self):
+        return self.title

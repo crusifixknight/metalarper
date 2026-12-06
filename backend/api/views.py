@@ -28,6 +28,7 @@ from .models import (
     Review,
     ReviewReply,
     ReviewStamp,
+    RuleSection,
     Stamp,
     UserGame,
 )
@@ -46,6 +47,7 @@ from .serializers import (
     RegisterSerializer,
     ReplySerializer,
     ReviewSerializer,
+    RuleSectionSerializer,
     StampMarkCreateSerializer,
     StampSerializer,
     UserSerializer,
@@ -184,6 +186,15 @@ class StampViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Stamp.objects.all()
     serializer_class = StampSerializer
     permission_classes = [AllowAny]
+
+
+class RuleListView(generics.ListAPIView):
+    """Public site rules, ordered by the admin-defined ``order``."""
+
+    queryset = RuleSection.objects.all()
+    serializer_class = RuleSectionSerializer
+    permission_classes = [AllowAny]
+    pagination_class = None
 
 
 class GameReviewListCreateView(generics.ListCreateAPIView):

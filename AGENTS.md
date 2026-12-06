@@ -112,7 +112,7 @@ cd frontend; npm run lint
 cd frontend; npm run build
 ```
 
-Automated tests exist only on the backend (`backend/api/tests.py`, 205 tests):
+Automated tests exist only on the backend (`backend/api/tests.py`, 210 tests):
 the list is public and paginated, detail by slug, `age_rating` is returned,
 unique slug generation; filters by genre/developer/year range/search, including
 `400` on an unknown slug or non-numeric year, and the `/api/genres/`,
@@ -135,7 +135,8 @@ size and corrupt-file checks; moderation (soft-deleting a review with a mandator
 reason, hiding it from the public list and aggregates while the author keeps the
 reason, moderators-only access, blocking/unblocking profiles with a reason,
 rejecting moderator/self blocks, the private block reason, and blocked users
-keeping reads while every write returns `403`)); Steam snapshot
+keeping reads while every write returns `403`)); the public site rules list
+(ordered sections, plain-text bodies, no pagination, read-only); Steam snapshot
 caching with the TTL/stale flag, star calculation, and the `refresh_steam`
 command; `related_games` and genre-based `recommended_games`.
 External HTTP is mocked in tests. There are no frontend tests.
@@ -148,22 +149,22 @@ External HTTP is mocked in tests. There are no frontend tests.
 | --- | --- |
 | `backend/backend/settings.py` | settings: DRF, JWT (30 min access / 1 day refresh), pagination, SQLite, MEDIA, password validators |
 | `backend/backend/urls.py` | `/admin/`, `/api/`; media is served only when `DEBUG` |
-| `backend/api/models.py` | `Developer`, `Genre`, `Game`, `Review` (with soft-delete fields), `ReviewReply`, `Stamp`, `ReviewStamp`, `Profile` (with block fields), `UserGame`, `SteamSnapshot` + `unique_slug()` |
-| `backend/api/serializers.py` | auth serializers (`UserSerializer` with `is_blocked`, `RegisterSerializer`, `LoginSerializer`); nested `developer`/`genres`, flat `cover`, `steam`, `related_games`, `recommended_games`, `GameBriefSerializer`; review serializers (`ReviewAuthorSerializer`, `ReviewSerializer` with nested `replies`, grouped `stamps`, `is_deleted`/`deletion_reason`, `ReplySerializer`); stamp serializers (`StampSerializer`, `StampMarkCreateSerializer`); profile serializers (`ProfileSerializer` with `is_moderator`/`is_blocked`/`block_reason`, `ProfileBioSerializer`, `ProfileGameSerializer`, `ProfileGameEntrySerializer`); `ModerationReasonSerializer` |
+| `backend/api/models.py` | `Developer`, `Genre`, `Game`, `Review` (with soft-delete fields), `ReviewReply`, `Stamp`, `ReviewStamp`, `Profile` (with block fields), `UserGame`, `SteamSnapshot`, `RuleSection` + `unique_slug()` |
+| `backend/api/serializers.py` | auth serializers (`UserSerializer` with `is_blocked`, `RegisterSerializer`, `LoginSerializer`); nested `developer`/`genres`, flat `cover`, `steam`, `related_games`, `recommended_games`, `GameBriefSerializer`; review serializers (`ReviewAuthorSerializer`, `ReviewSerializer` with nested `replies`, grouped `stamps`, `is_deleted`/`deletion_reason`, `ReplySerializer`); stamp serializers (`StampSerializer`, `StampMarkCreateSerializer`), `RuleSectionSerializer`; profile serializers (`ProfileSerializer` with `is_moderator`/`is_blocked`/`block_reason`, `ProfileBioSerializer`, `ProfileGameSerializer`, `ProfileGameEntrySerializer`); `ModerationReasonSerializer` |
 | `backend/api/permissions.py` | `is_moderator()` (`api.change_game`), `is_blocked()`, `IsModerator` and `IsNotBlocked` (safe methods always pass) |
 | `backend/api/filters.py` | `GameFilter`: `genres`, `developer`, `year_from`, `year_to`, `search` |
-| `backend/api/views.py` | `GameViewSet` + `GenreViewSet` + `DeveloperViewSet` + `StampViewSet` (`AllowAny`, `lookup_field = "slug"` where applicable); `GameReviewListCreateView` (public review list without deleted rows, authenticated create; the author also sees their deleted review), `ReviewDetailView` (author-only PATCH/DELETE, deleted reviews hidden), `ReviewReplyCreateView` (authenticated reply), `ReplyDetailView` (author-only PATCH/DELETE), `ReviewStampCreateView`/`ReviewStampDeleteView` (authenticated stamping, one installation per request); `ReviewModerationView` (moderator soft delete), `UserBlockView`/`UserUnblockView` (moderator block switch); `UserProfileView` (public profile), `ProfileGameCreateView`/`ProfileGameDeleteView` (authenticated lists); `RegisterView` and `LoginView` (public, issue JWTs); all user writes require `IsNotBlocked`; list/retrieve trigger background refresh and recommendations |
+| `backend/api/views.py` | `GameViewSet` + `GenreViewSet` + `DeveloperViewSet` + `StampViewSet` (`AllowAny`, `lookup_field = "slug"` where applicable); `RuleListView` (public, unpaginated site rules); `GameReviewListCreateView` (public review list without deleted rows, authenticated create; the author also sees their deleted review), `ReviewDetailView` (author-only PATCH/DELETE, deleted reviews hidden), `ReviewReplyCreateView` (authenticated reply), `ReplyDetailView` (author-only PATCH/DELETE), `ReviewStampCreateView`/`ReviewStampDeleteView` (authenticated stamping, one installation per request); `ReviewModerationView` (moderator soft delete), `UserBlockView`/`UserUnblockView` (moderator block switch); `UserProfileView` (public profile), `ProfileGameCreateView`/`ProfileGameDeleteView` (authenticated lists); `RegisterView` and `LoginView` (public, issue JWTs); all user writes require `IsNotBlocked`; list/retrieve trigger background refresh and recommendations |
 | `backend/api/steam.py` | public Steam fetchers (no API key): current players, review summary, last news date |
 | `backend/api/services.py` | `SteamSnapshot` cache: TTL, stale-while-revalidate, background refresh, genre recommendations |
 | `backend/api/management/commands/refresh_steam.py` | cron/pre-warm command for the Steam cache (`--force`) |
-| `backend/api/urls.py` | DRF `DefaultRouter`: `games`, `genres`, `developers`, `stamps`; plus `games/<slug>/reviews/`, `reviews/<id>/`, `reviews/<id>/moderation/`, `reviews/<id>/replies/`, `replies/<id>/`, `reviews/<id>/stamps/`, `reviews/<id>/stamps/<stamp_id>/`, `users/<username>/`, `users/<username>/block/`, `users/<username>/unblock/`, `profile/`, `profile/games/`, `profile/games/<kind>/<slug>/`, `profile/avatar/`, `auth/register/`, `auth/login/`, `auth/refresh/` |
-| `backend/api/admin.py` | registers all models; `Stamp` and `Profile` are editable, `SteamSnapshot`, `ReviewReply`, `ReviewStamp` and `UserGame` are read-only; review moderation fields are read-only and profiles are filtered by `blocked_at` |
+| `backend/api/urls.py` | DRF `DefaultRouter`: `games`, `genres`, `developers`, `stamps`; plus `rules/`, `games/<slug>/reviews/`, `reviews/<id>/`, `reviews/<id>/moderation/`, `reviews/<id>/replies/`, `replies/<id>/`, `reviews/<id>/stamps/`, `reviews/<id>/stamps/<stamp_id>/`, `users/<username>/`, `users/<username>/block/`, `users/<username>/unblock/`, `profile/`, `profile/games/`, `profile/games/<kind>/<slug>/`, `profile/avatar/`, `auth/register/`, `auth/login/`, `auth/refresh/` |
+| `backend/api/admin.py` | registers all models; `Stamp`, `Profile` and `RuleSection` are editable (`RuleSection` supports inline `order`), `SteamSnapshot`, `ReviewReply`, `ReviewStamp` and `UserGame` are read-only; review moderation fields are read-only and profiles are filtered by `blocked_at` |
 
 ### Frontend
 
 | File | Purpose |
 | --- | --- |
-| `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getGameReviews` (optional access token for stamp `by_me`), `getStamps`, `getUserProfile`, `getFacets`, filter parsing, sorting, pagination, `resolveMediaUrl`/`resolveCoverUrl`; includes `SteamData`/`GameBrief`/`Review`/`ReviewReply`/`ReviewStamp`/`Stamp`/`UserProfile`, the site aggregates `user_rating_avg`/`reviews_count`, and the related/recommended fields |
+| `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getGameReviews` (optional access token for stamp `by_me`), `getStamps`, `getRules`, `getUserProfile`, `getFacets`, filter parsing, sorting, pagination, `resolveMediaUrl`/`resolveCoverUrl`; includes `SteamData`/`GameBrief`/`Review`/`ReviewReply`/`ReviewStamp`/`Stamp`/`RuleSection`/`UserProfile`, the site aggregates `user_rating_avg`/`reviews_count`, and the related/recommended fields |
 | `frontend/lib/auth-api.ts` | server-side client for `/api/auth/*`: `login`, `register`, `refreshSession`, `AuthApiError` with per-field errors |
 | `frontend/lib/auth-errors.ts` | maps API/DRF errors to Russian messages and builds `AuthFormState` for `useActionState` |
 | `frontend/lib/roles.ts` | UI role helper: `isModerator()` reads the `is_moderator` flag from the auth API |
@@ -218,6 +219,8 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/auth/LoginForm.tsx` | client login form (`useActionState` + `loginAction`) |
 | `frontend/components/auth/RegisterForm.tsx` | client registration form (`useActionState` + `registerAction`) |
 | `frontend/app/games/[slug]/page.tsx` | game detail page: cover with the age-rating badge, `GameMeta`, description, related and recommended sections, and `ReviewSection`; `ApiError(404)` → `notFound()` |
+| `frontend/app/rules/page.tsx` | public «Правила сайта» page: a prerendered shell plus a `<Suspense>` list of admin-defined sections with plain-text paragraphs, an empty state and an API error state |
+| `frontend/components/SiteFooter.tsx` | site footer with the only link to `/rules`; rendered by the root layout and pinned to the bottom |
 | `frontend/app/users/[username]/page.tsx` | public profile page: avatar or an initial placeholder, username, registration date, bio, owner-only edit mode and favorites picker, the favorite/recent game sections, the public «Заблокирован» badge, the owner's reason banner and the moderator block control; `ApiError(404)` → `notFound()` |
 | `frontend/components/UserAvatar.tsx` | clickable round avatar linked to the profile: `next/image` or the first letter of the username; used in the header and next to review/reply authors |
 | `frontend/components/profile/ProfileEditor.tsx` | owner-only edit mode: toggles the avatar form and the bio editor |
@@ -244,6 +247,7 @@ POST /api/reviews/<id>/replies/ -> 201 Reply         (authenticated)
 PATCH /api/replies/<id>/  -> 200 Reply               (author only)
 DELETE /api/replies/<id>/ -> 204                     (author only)
 GET /api/stamps/         -> { count, next, previous, results: [Stamp] }
+GET /api/rules/          -> [RuleSection]              (public, unpaginated)
 POST /api/reviews/<id>/stamps/ -> 201 StampSummary   (authenticated)
 DELETE /api/reviews/<id>/stamps/<stamp_id>/ -> 204    (authenticated)
 GET /api/users/<username>/ -> 200 Profile           (public)
@@ -481,6 +485,10 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   `added_at`; unique per user + game + kind, ordered newest first. Only
   `favorite` is editable in the UI now; legacy `recent` rows are kept but no
   longer shown, because recent activity comes from reviews.
+- `RuleSection`: `title` (max 200), `body` (plain text, max 5000, blank lines
+  separate paragraphs), `order` (default 0), `created_at`, `updated_at`;
+  ordered by `order`, then `id`; managed in the Django admin and exposed through
+  the read-only `GET /api/rules/`. No draft flag: a saved section is public.
 - Game review aggregates (`user_rating_avg`, `reviews_count`) are computed on
   read from non-deleted reviews, not stored; they are shown in both the game
   list and the detail page.
@@ -495,7 +503,8 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   0003 — `age_rating`, `steam_appid`, `related_games`, `SteamSnapshot`,
   0004 — `Review`, 0005 — `Review.rating`, 0006 — `ReviewReply`,
   0007 — `Stamp`, `ReviewStamp`, 0008 — `Profile`, `UserGame`, 0009 —
-  `Profile.bio`, 0010 — review soft-delete and profile block fields).
+  `Profile.bio`, 0010 — review soft-delete and profile block fields,
+  0011 — `RuleSection`).
   After changing models: `manage.py makemigrations api && manage.py migrate`.
 
 ## Conventions
@@ -529,6 +538,12 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   are only hints. Soft-deleted reviews render a placeholder with the reason for
   their author; blocked users see a notice instead of forms, a banner with the
   reason on their profile, and a public «Заблокирован» badge.
+- The site rules live at `/rules`: `getRules()` reads the unpaginated
+  `GET /api/rules/`, and the page renders sections with `whitespace-pre-line`
+  (plain text, no HTML). Sections are managed in the Django admin
+  (`RuleSection`, inline `order`); there is no draft flag. The only entry point
+  is the «Правила сайта» link in `SiteFooter`, which the root layout renders for
+  every page.
 - The manual «Избранное» list is the only editable game list. «Недавно играл»
   is computed by `ProfileSerializer` from the user's latest `Review` rows (up
   to 8 distinct games, newest review first, replies ignored); legacy
@@ -628,6 +643,14 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
 - Blocking is not retroactive: existing reviews, replies and stamps of the
   blocked user stay visible, and the block only prevents new writes and profile
   changes. A blocked user can still log in and read the site.
+- `RuleSection.body` is plain text: blank lines become paragraph breaks via
+  `whitespace-pre-line`. Do not switch the page to Markdown/HTML or
+  `dangerouslySetInnerHTML` without sanitizing the admin input first.
+- `GET /api/rules/` returns a bare JSON list (`pagination_class = None`), not a
+  `{count, next, previous, results}` page: do not feed it to `collectPages`.
+- Next 16 with `cacheComponents` rejects `new Date()` during prerendering, so
+  `SiteFooter` deliberately has no current year. Add dynamic/footer values only
+  behind a client component or `"use cache"` boundary.
 - Editing a card with a new cover takes two requests: JSON `PATCH` for the
   fields, then multipart `PATCH` only with `cover`. If the second request fails,
   the text changes are already saved; the form reports the cover error

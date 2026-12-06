@@ -8,6 +8,7 @@ from .models import (
     Review,
     ReviewReply,
     ReviewStamp,
+    RuleSection,
     Stamp,
     SteamSnapshot,
     UserGame,
@@ -58,6 +59,17 @@ class StampAdmin(admin.ModelAdmin):
 
     list_display = ("emoji", "text")
     search_fields = ("text",)
+
+
+@admin.register(RuleSection)
+class RuleSectionAdmin(admin.ModelAdmin):
+    """Public site rules: sections are added and reordered here."""
+
+    list_display = ("title", "order", "updated_at")
+    list_editable = ("order",)
+    ordering = ("order", "id")
+    search_fields = ("title", "body")
+    save_on_top = True
 
 
 @admin.register(Profile)
