@@ -165,7 +165,7 @@ External HTTP is mocked in tests. There are no frontend tests.
 
 | File | Purpose |
 | --- | --- |
-| `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getGameReviews` (optional access token for stamp `by_me`), `getStamps`, `getRules`, `getUserProfile`, `getFacets`, filter parsing, sorting, pagination, `resolveMediaUrl`/`resolveCoverUrl`; includes `SteamData`/`GameBrief`/`Review`/`ReviewReply`/`ReviewStamp`/`Stamp`/`RuleSection`/`UserProfile`, the site aggregates `user_rating_avg`/`reviews_count`, and the related/recommended fields |
+| `frontend/lib/api.ts` | catalog types, `ApiError`, `API_URL`, `getGames`, `getCatalogGames`, `getGame`, `getDeveloper`, `getGameReviews` (optional access token for stamp `by_me`), `getStamps`, `getRules`, `getUserProfile`, `getFacets`, filter parsing, sorting, pagination, `resolveMediaUrl`/`resolveCoverUrl`; includes `SteamData`/`GameBrief`/`Developer`/`DeveloperProfile`/`Review`/`ReviewReply`/`ReviewStamp`/`Stamp`/`RuleSection`/`UserProfile`, the site aggregates `user_rating_avg`/`reviews_count`, and the related/recommended fields |
 | `frontend/lib/auth-api.ts` | server-side client for `/api/auth/*`: `login`, `register`, `refreshSession`, `AuthApiError` with per-field errors |
 | `frontend/lib/auth-errors.ts` | maps API/DRF errors to Russian messages and builds `AuthFormState` for `useActionState` |
 | `frontend/lib/roles.ts` | UI role helper: `isModerator()` reads the `is_moderator` flag from the auth API |
@@ -190,10 +190,10 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/app/layout.tsx` | root layout: header with the logo and `AuthStatus` inside `<Suspense>` |
 | `frontend/app/page.tsx` | static catalog shell: the «Каталог игр» heading + search box on the right; results, search, and sidebar stream inside separate `<Suspense>` boundaries |
 | `frontend/components/CatalogFilters.tsx` | server-side filters: `searchParams` + genre/developer directories |
-| `frontend/components/FilterSidebar.tsx` | GET filter form (`genres`, `year_from`/`year_to`, `developer`, `sort`), `FILTER_FORM_ID` for the search box, and a skeleton |
+| `frontend/components/FilterSidebar.tsx` | GET filter form (`genres`, `year_from`/`year_to`, `developer`, `publisher`, `sort`), `FILTER_FORM_ID` for the search box, and a skeleton |
 | `frontend/components/CatalogSearch.tsx` | search box in the header: input and magnifier button are bound to the filter form (`form={FILTER_FORM_ID}`), plus a skeleton |
 | `frontend/components/CatalogResults.tsx` | filtered request, sorting, pagination, "empty" / "no such page" / "invalid filter" / "API unavailable" states |
-| `frontend/components/GameCard.tsx` | catalog grid card (`next/image`, age-rating badge, title, genres, year, developer) |
+| `frontend/components/GameCard.tsx` | catalog grid card (`next/image`, age-rating badge, title, genres, year, developer, and the publisher when it differs) |
 | `frontend/components/GameMeta.tsx` | compact game metadata: site review rating linked to `#reviews`, last update, current players, Steam link |
 | `frontend/components/StarRating.tsx` | five-star fractional rating with an accessible label |
 | `frontend/components/GameMiniCard.tsx` | compact card for related and recommended games |
@@ -212,15 +212,16 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/RoleBadge.tsx` | «Модератор» badge next to the username |
 | `frontend/app/moderator/layout.tsx` | moderator guard and shared panel frame (`instant = false`) |
 | `frontend/app/moderator/games/page.tsx` | game list with title/slug/developer search, create button, notices and API error states |
-| `frontend/components/moderator/GamesTable.tsx` | panel table: cover, title, slug, year, developer, genres, edit/public links and delete |
+| `frontend/components/moderator/GamesTable.tsx` | panel table: cover, title, slug, year, developer, publisher, genres, edit/public links and delete |
 | `frontend/app/moderator/games/new/page.tsx` | create page: directories and related-game candidates |
 | `frontend/app/moderator/games/[slug]/edit/page.tsx` | edit page: game, directories and related-game candidates |
-| `frontend/components/moderator/GameForm.tsx` | shared controlled create/edit form, including genres, related games and cover upload |
+| `frontend/components/moderator/GameForm.tsx` | shared controlled create/edit form, including the optional publisher, genres, related games and cover upload |
 | `frontend/components/moderator/DeleteGameButton.tsx` | delete button with browser confirmation and action error state |
 | `frontend/components/auth/AuthMenu.tsx` | client popover with the «Войти» button that switches between login and registration |
 | `frontend/components/auth/LoginForm.tsx` | client login form (`useActionState` + `loginAction`) |
 | `frontend/components/auth/RegisterForm.tsx` | client registration form (`useActionState` + `registerAction`) |
-| `frontend/app/games/[slug]/page.tsx` | game detail page: cover with the age-rating badge, `GameMeta`, description, related and recommended sections, and `ReviewSection`; `ApiError(404)` → `notFound()` |
+| `frontend/app/games/[slug]/page.tsx` | game detail page: cover with the age-rating badge, `GameMeta`, description, linked developer/publisher, related and recommended sections, and `ReviewSection`; `ApiError(404)` → `notFound()` |
+| `frontend/app/studios/[slug]/page.tsx` | public studio page: developed and published games from `GET /api/developers/<slug>/`; `ApiError(404)` → `notFound()` |
 | `frontend/app/rules/page.tsx` | public «Правила сайта» page: a prerendered shell plus a `<Suspense>` list of admin-defined sections with plain-text paragraphs, an empty state and an API error state |
 | `frontend/components/SiteFooter.tsx` | site footer with the only link to `/rules`; rendered by the root layout and pinned to the bottom |
 | `frontend/app/users/[username]/page.tsx` | public profile page: avatar or an initial placeholder, username, registration date, bio, owner-only edit mode and favorites picker, the favorite/recent game sections, the public «Заблокирован» badge, the owner's reason banner and the moderator block control; `ApiError(404)` → `notFound()` |
@@ -601,8 +602,9 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
 - In Next 16 `params` and `searchParams` are `Promise`s and must be awaited
   (see `CatalogResults`, `CatalogFilters`, and `GameDetails`).
 - Catalog filters are a plain GET form; state lives in the URL:
-  `genres` (multiple), `developer`, `year_from`, `year_to`, `search`, `sort`,
-  `page`. The first five names match API parameters; `sort` is frontend-only.
+  `genres` (multiple), `developer`, `publisher`, `year_from`, `year_to`,
+  `search`, `sort`, `page`. The first six names match API parameters; `sort`
+  is frontend-only.
 - The search box lives outside the sidebar form and is bound to it via the
   `form={FILTER_FORM_ID}` attribute (the constant lives in `FilterSidebar.tsx`),
   so search is applied together with the filters. Uncontrolled inputs are reset
@@ -694,9 +696,13 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   `frontend/lib/api.ts` are linked manually: update both when changing the page
   size (the catalog skeleton takes the constant from `lib/api.ts`).
 - `GameCard` (the catalog grid) shows the cover with an `age_rating` badge,
-  title, genres, year, and developer. Steam data, related and recommended games
-  are rendered on the game page (`GameMeta`, `StarRating`, `GameMiniCard`), so
-  do not assume the grid shows Steam metadata.
+  title, genres, year, developer, and the publisher when it differs from the
+  developer. Steam data, related and recommended games are rendered on the game
+  page (`GameMeta`, `StarRating`, `GameMiniCard`), so do not assume the grid
+  shows Steam metadata. The game page links both companies to `/studios/<slug>`,
+  the public studio profile backed by `getDeveloper()`. The publisher comes from
+  the same `Developer` directory as the developer, so the sidebar reuses the
+  `/api/developers/` facets for both selects.
 - Steam refresh runs as a daemon thread inside the web process: best-effort and
   lost on restart. For production reliability use `manage.py refresh_steam` from
   cron (or a worker); multi-worker deployments share the DB cache, but the

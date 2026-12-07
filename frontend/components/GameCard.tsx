@@ -59,10 +59,15 @@ export default function GameCard({
         <span className="shrink-0">{game.release_year}</span>
       </div>
 
-      {/* Developer */}
+      {/* Developer / publisher */}
       <div className="mt-0.5 text-gray-400 text-xs line-clamp-1">
         {game.developer.name}
       </div>
+      {game.publisher && game.publisher.id !== game.developer.id && (
+        <div className="text-gray-400 text-xs line-clamp-1">
+          Издатель: {game.publisher.name}
+        </div>
+      )}
     </Link>
   );
 }

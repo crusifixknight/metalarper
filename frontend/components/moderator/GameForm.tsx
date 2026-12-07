@@ -71,6 +71,9 @@ export default function GameForm({
         ? String(developers[0].id)
         : "",
   );
+  const [publisher, setPublisher] = useState(
+    game?.publisher ? String(game.publisher.id) : "",
+  );
   const [description, setDescription] = useState(game?.description ?? "");
   const [ageRating, setAgeRating] = useState(game?.age_rating ?? "");
   const [steamAppId, setSteamAppId] = useState(
@@ -189,6 +192,40 @@ export default function GameForm({
                 </p>
               )}
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="game-publisher" className={labelClassName}>
+              Издатель
+            </label>
+            <select
+              id="game-publisher"
+              name="publisher"
+              value={publisher}
+              onChange={(event) => setPublisher(event.target.value)}
+              aria-invalid={Boolean(state.fieldErrors.publisher)}
+              aria-describedby={
+                state.fieldErrors.publisher
+                  ? "game-publisher-error"
+                  : undefined
+              }
+              className={controlClassName}
+            >
+              <option value="">Не указан</option>
+              {developers.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+            <p className={hintClassName}>
+              Оставьте пустым, если издатель совпадает со студией или неизвестен.
+            </p>
+            {state.fieldErrors.publisher && (
+              <p id="game-publisher-error" className={errorClassName}>
+                {state.fieldErrors.publisher}
+              </p>
+            )}
           </div>
 
           <div>

@@ -39,6 +39,7 @@ export default function GamesTable({ games, query, total }: GamesTableProps) {
               <th className="px-3 py-2 font-semibold">Slug</th>
               <th className="px-3 py-2 font-semibold">Год</th>
               <th className="px-3 py-2 font-semibold">Студия</th>
+              <th className="px-3 py-2 font-semibold">Издатель</th>
               <th className="px-3 py-2 font-semibold">Жанры</th>
               <th className="px-3 py-2 font-semibold">Действия</th>
             </tr>
@@ -62,6 +63,9 @@ export default function GamesTable({ games, query, total }: GamesTableProps) {
                 </td>
                 <td className="px-3 py-2">{game.release_year}</td>
                 <td className="px-3 py-2">{game.developer.name}</td>
+                <td className="px-3 py-2">
+                  {game.publisher ? game.publisher.name : "—"}
+                </td>
                 <td className="px-3 py-2">
                   {game.genres.length > 0
                     ? game.genres.map((genre) => genre.name).join(", ")

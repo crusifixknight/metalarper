@@ -21,7 +21,8 @@ export type FilterSidebarProps = {
  *
  * This is a plain GET form: state lives in the URL query string, so filters
  * work without client-side JavaScript. The parameters (`genres`,
- * `developer`, `year_from`, `year_to`) match the Django API contract.
+ * `developer`, `publisher`, `year_from`, `year_to`) match the Django API
+ * contract.
  */
 export default function FilterSidebar({ filters, facets }: FilterSidebarProps) {
   // On soft navigation (filter reset, back button) React reuses uncontrolled
@@ -30,6 +31,7 @@ export default function FilterSidebar({ filters, facets }: FilterSidebarProps) {
   const formKey = JSON.stringify([
     filters.genres,
     filters.developer,
+    filters.publisher,
     filters.yearFrom,
     filters.yearTo,
     filters.sort,
@@ -131,6 +133,26 @@ export default function FilterSidebar({ filters, facets }: FilterSidebarProps) {
               className={controlClassName}
             >
               <option value="">любая</option>
+              {facets.developers.map((developer) => (
+                <option key={developer.slug} value={developer.slug}>
+                  {developer.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Publisher: the same company directory as the developer */}
+          <div className="mb-3">
+            <label htmlFor="filter-publisher" className={labelClassName}>
+              Издатель
+            </label>
+            <select
+              id="filter-publisher"
+              name="publisher"
+              defaultValue={filters.publisher ?? ""}
+              className={controlClassName}
+            >
+              <option value="">любой</option>
               {facets.developers.map((developer) => (
                 <option key={developer.slug} value={developer.slug}>
                   {developer.name}

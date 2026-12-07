@@ -14,6 +14,7 @@ export type GameInput = {
   title: string;
   release_year: number;
   developer: number;
+  publisher: number | null;
   genres: number[];
   description: string;
   age_rating: string;
@@ -124,6 +125,7 @@ function writePayload(input: GameInput) {
     title: input.title,
     release_year: input.release_year,
     developer: input.developer,
+    publisher: input.publisher,
     genres: input.genres,
     description: input.description,
     age_rating: input.age_rating,
@@ -145,6 +147,10 @@ export function createGame(
   body.set("developer", String(input.developer));
   body.set("description", input.description);
   body.set("age_rating", input.age_rating);
+
+  if (input.publisher !== null) {
+    body.set("publisher", String(input.publisher));
+  }
 
   for (const genre of input.genres) {
     body.append("genres", String(genre));

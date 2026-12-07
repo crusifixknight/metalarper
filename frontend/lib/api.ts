@@ -6,8 +6,8 @@
  * removes the need to configure CORS on the backend.
  *
  * Filtering is handled by the backend (`GameFilter`): genres, developer,
- * year_from, year_to. The API has no year sorting, so the frontend loads
- * every page of the already filtered result and sorts it itself.
+ * publisher, year_from, year_to. The API has no year sorting, so the frontend
+ * loads every page of the already filtered result and sorts it itself.
  */
 
 import { io } from "next/cache";
@@ -32,6 +32,12 @@ export type Developer = {
   id: number;
   name: string;
   slug: string;
+};
+
+/** Public studio profile: games the company developed and published. */
+export type DeveloperProfile = Developer & {
+  developed_games: GameBrief[];
+  published_games: GameBrief[];
 };
 
 export type Genre = {
@@ -64,6 +70,8 @@ export type Game = {
   slug: string;
   release_year: number;
   developer: Developer;
+  /** Company that published the game; `null` when it is not set. */
+  publisher: Developer | null;
   genres: Genre[];
   description: string;
   age_rating: string;
@@ -169,6 +177,8 @@ export type CatalogFilters = {
   genres: string[];
   /** Developer slug. */
   developer: string | null;
+  /** Publisher slug; the publisher comes from the same company directory. */
+  publisher: string | null;
   /** Lower release year bound. */
   yearFrom: number | null;
   /** Upper release year bound. */
@@ -187,6 +197,7 @@ export type CatalogSearchParams = {
   page?: string | string[];
   genres?: string | string[];
   developer?: string | string[];
+  publisher?: string | string[];
   year_from?: string | string[];
   year_to?: string | string[];
   search?: string | string[];
@@ -298,6 +309,10 @@ function filterParams(filters: CatalogFilters): URLSearchParams {
     params.set("developer", filters.developer);
   }
 
+  if (filters.publisher) {
+    params.set("publisher", filters.publisher);
+  }
+
   if (filters.yearFrom !== null) {
     params.set("year_from", String(filters.yearFrom));
   }
@@ -335,6 +350,13 @@ export function getGames(
 
 export function getGame(slug: string): Promise<Game> {
   return request<Game>(`/api/games/${encodeURIComponent(slug)}/`);
+}
+
+/** Public studio profile with developed and published games. */
+export function getDeveloper(slug: string): Promise<DeveloperProfile> {
+  return request<DeveloperProfile>(
+    `/api/developers/${encodeURIComponent(slug)}/`,
+  );
 }
 
 /**
@@ -503,6 +525,7 @@ export function parseCatalogFilters(
   return {
     genres: [...new Set(genres)],
     developer: firstValue(params.developer) || null,
+    publisher: firstValue(params.publisher) || null,
     yearFrom,
     yearTo,
     search: (firstValue(params.search) ?? "").trim(),
@@ -571,6 +594,7 @@ export function hasActiveFilters(filters: CatalogFilters): boolean {
   return (
     filters.genres.length > 0 ||
     filters.developer !== null ||
+    filters.publisher !== null ||
     filters.yearFrom !== null ||
     filters.yearTo !== null ||
     filters.search !== ""
