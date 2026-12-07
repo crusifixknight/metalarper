@@ -27,6 +27,8 @@ type ReviewCardProps = {
   isBlocked: boolean;
   /** Public stamp catalog shared by all cards. */
   stamps: Stamp[];
+  /** The most stamped review of the game, rendered in its own block. */
+  isPopular?: boolean;
 };
 
 /**
@@ -41,6 +43,7 @@ export default function ReviewCard({
   isModerator,
   isBlocked,
   stamps,
+  isPopular = false,
 }: ReviewCardProps) {
   const [editing, setEditing] = useState(false);
   const [replying, setReplying] = useState(false);
@@ -100,7 +103,18 @@ export default function ReviewCard({
   }
 
   return (
-    <div className="rounded border border-gray-200 p-3 dark:border-gray-800">
+    <div
+      className={
+        isPopular
+          ? "rounded border border-amber-300 bg-amber-50/60 p-3 dark:border-amber-800 dark:bg-amber-950/40"
+          : "rounded border border-gray-200 p-3 dark:border-gray-800"
+      }
+    >
+      {isPopular && (
+        <p className="mb-2 text-xs font-semibold tracking-wide text-amber-700 uppercase dark:text-amber-400">
+          Самый популярный отзыв
+        </p>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <UserAvatar

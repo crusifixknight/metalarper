@@ -9,6 +9,7 @@ import {
   type Review,
   type Stamp,
 } from "@/lib/api";
+import { getPopularReview } from "@/lib/popular-review";
 import { getAccessToken, getCurrentUser } from "@/lib/session";
 
 /**
@@ -81,9 +82,30 @@ export default async function ReviewSection({ game }: { game: Game }) {
   const isBlocked = user?.is_blocked === true;
   const isModerator = user?.is_moderator === true;
 
+  // The most stamped review is shown on its own above the list. Reviews are
+  // already collected from every page, so no extra request is needed.
+  const popularReview = getPopularReview(reviews);
+  const regularReviews = popularReview
+    ? reviews.filter((review) => review.id !== popularReview.id)
+    : reviews;
+
   return (
     <section id="reviews" className="mt-8 scroll-mt-20">
       <h2 className="mb-3 text-lg font-bold">Рецензии</h2>
+
+      {popularReview && (
+        <div className="mb-4">
+          <ReviewCard
+            review={popularReview}
+            slug={game.slug}
+            currentUserId={user?.id ?? null}
+            isModerator={isModerator}
+            isBlocked={isBlocked}
+            stamps={stamps}
+            isPopular
+          />
+        </div>
+      )}
 
       <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_240px]">
         <div className="order-2 space-y-4 md:order-1">
@@ -100,7 +122,7 @@ export default async function ReviewSection({ game }: { game: Game }) {
             <p className="rounded border border-gray-200 bg-gray-50 p-3 text-sm text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400">
               {ownReview.is_deleted
                 ? "Ваша рецензия на эту игру удалена модератором — причина указана ниже."
-                : "Вы уже оставили рецензию на эту игру. Её можно изменить или удалить ниже."}
+                : "Вы уже оставили рецензию на эту игру. Её можно изменить или удалить на этой странице."}
             </p>
           ) : (
             <div className="rounded border border-gray-200 p-4 dark:border-gray-800">
@@ -109,9 +131,9 @@ export default async function ReviewSection({ game }: { game: Game }) {
             </div>
           )}
 
-          {reviews.length > 0 ? (
+          {regularReviews.length > 0 ? (
             <ul className="space-y-3">
-              {reviews.map((review) => (
+              {regularReviews.map((review) => (
                 <li key={review.id}>
                   <ReviewCard
                     review={review}
@@ -124,9 +146,13 @@ export default async function ReviewSection({ game }: { game: Game }) {
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : reviews.length === 0 ? (
             <p className="text-sm text-gray-500 dark:text-gray-400">
               Рецензий пока нет. Станьте первым!
+            </p>
+          ) : (
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              Других рецензий пока нет.
             </p>
           )}
         </div>
