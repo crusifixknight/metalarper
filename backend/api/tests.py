@@ -85,6 +85,24 @@ class GameCatalogTests(APITestCase):
 
         self.assertEqual(response.data["age_rating"], "18+")
 
+    def test_publisher_is_returned(self):
+        publisher = Developer.objects.create(name="Bandai Namco")
+        self.game.publisher = publisher
+        self.game.save()
+
+        response = self.client.get(
+            reverse("game-detail", kwargs={"slug": self.game.slug})
+        )
+
+        self.assertEqual(response.data["publisher"]["name"], "Bandai Namco")
+
+    def test_publisher_is_null_when_not_set(self):
+        response = self.client.get(
+            reverse("game-detail", kwargs={"slug": self.game.slug})
+        )
+
+        self.assertIsNone(response.data["publisher"])
+
     def test_slug_is_generated_and_unique(self):
         second = Game.objects.create(
             title="The Witcher 3: Wild Hunt",
@@ -151,6 +169,24 @@ class GameFilterTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(self._titles(response), {"Dark Souls", "Elden Ring"})
 
+    def test_filter_by_publisher(self):
+        publisher = Developer.objects.create(name="Bandai Namco")
+        self.dark_souls.publisher = publisher
+        self.dark_souls.save()
+
+        response = self.client.get(
+            reverse("game-list"), {"publisher": "bandai-namco"}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self._titles(response), {"Dark Souls"})
+
+    def test_invalid_publisher_returns_400(self):
+        response = self.client.get(
+            reverse("game-list"), {"publisher": "no-such-publisher"}
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_filter_by_year_range(self):
         response = self.client.get(
             reverse("game-list"), {"year_from": 2012, "year_to": 2020}
@@ -200,6 +236,100 @@ class GameFilterTests(APITestCase):
         response = self.client.get(reverse("developer-list"))
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 2)
+
+
+class DeveloperProfileTests(APITestCase):
+    """Public studio profiles list developed and published games."""
+
+    def setUp(self):
+        self.studio = Developer.objects.create(name="CD Projekt Red")
+        self.publisher = Developer.objects.create(name="Bandai Namco")
+        self.other = Developer.objects.create(name="FromSoftware")
+
+        self.developed = Game.objects.create(
+            title="The Witcher 3",
+            release_year=2015,
+            developer=self.studio,
+            publisher=self.publisher,
+        )
+        self.published = Game.objects.create(
+            title="Elden Ring",
+            release_year=2022,
+            developer=self.other,
+            publisher=self.studio,
+        )
+        self.unrelated = Game.objects.create(
+            title="Dark Souls",
+            release_year=2011,
+            developer=self.other,
+            publisher=self.other,
+        )
+        self.without_publisher = Game.objects.create(
+            title="Indie Game",
+            release_year=2020,
+            developer=self.other,
+        )
+
+    def _detail(self, developer):
+        return self.client.get(
+            reverse("developer-detail", kwargs={"slug": developer.slug})
+        )
+
+    def _titles(self, games):
+        return [game["title"] for game in games]
+
+    def test_profile_returns_developed_and_published_games(self):
+        response = self._detail(self.studio)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["name"], "CD Projekt Red")
+        self.assertEqual(
+            self._titles(response.data["developed_games"]),
+            ["The Witcher 3"],
+        )
+        self.assertEqual(
+            self._titles(response.data["published_games"]),
+            ["Elden Ring"],
+        )
+
+    def test_profile_lists_are_newest_first(self):
+        Game.objects.create(
+            title="Older Project",
+            release_year=2001,
+            developer=self.studio,
+        )
+
+        response = self._detail(self.studio)
+
+        self.assertEqual(
+            self._titles(response.data["developed_games"]),
+            ["The Witcher 3", "Older Project"],
+        )
+
+    def test_game_without_publisher_is_not_in_published_list(self):
+        response = self._detail(self.other)
+
+        self.assertNotIn(
+            "Indie Game", self._titles(response.data["published_games"])
+        )
+
+    def test_unknown_studio_returns_404(self):
+        response = self.client.get(
+            reverse(
+                "developer-detail",
+                kwargs={"slug": "no-such-studio"},
+            )
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_list_endpoint_stays_flat(self):
+        response = self.client.get(reverse("developer-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        item = response.data["results"][0]
+        self.assertNotIn("developed_games", item)
+        self.assertNotIn("published_games", item)
 
 
 class RegistrationTests(APITestCase):
@@ -2677,6 +2807,7 @@ class GameWriteApiTests(APITestCase):
     def setUp(self):
         self.developer = Developer.objects.create(name="Studio")
         self.other_developer = Developer.objects.create(name="Other Studio")
+        self.publisher = Developer.objects.create(name="Publisher")
         self.rpg = Genre.objects.create(name="RPG")
         self.action = Genre.objects.create(name="Action")
 
@@ -2805,6 +2936,47 @@ class GameWriteApiTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("steam_appid", response.data)
+
+    def test_create_accepts_publisher(self):
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.post(
+            self.list_url,
+            self._payload(publisher=self.publisher.pk),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["publisher"]["id"], self.publisher.pk)
+        self.assertEqual(
+            Game.objects.get(title="New Game").publisher, self.publisher
+        )
+
+    def test_create_rejects_unknown_publisher(self):
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.post(
+            self.list_url,
+            self._payload(publisher=999999),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("publisher", response.data)
+
+    def test_patch_can_clear_publisher(self):
+        self.game.publisher = self.publisher
+        self.game.save()
+        self.client.force_authenticate(self.moderator)
+
+        response = self.client.patch(
+            self._detail_url(), {"publisher": None}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data["publisher"])
+        self.game.refresh_from_db()
+        self.assertIsNone(self.game.publisher)
 
     def test_patch_changes_only_given_fields(self):
         self.client.force_authenticate(self.moderator)

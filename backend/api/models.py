@@ -68,6 +68,15 @@ class Game(models.Model):
         related_name="games",
         on_delete=models.PROTECT,
     )
+    publisher = models.ForeignKey(
+        Developer,
+        verbose_name="издатель",
+        related_name="published_games",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        help_text="Компания, выпустившая игру; может отличаться от разработчика.",
+    )
     genres = models.ManyToManyField(
         Genre,
         verbose_name="жанры",

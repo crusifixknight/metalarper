@@ -10,6 +10,7 @@ class GameFilter(django_filters.FilterSet):
     Parameters:
       ?genres=<slug>       - multi-select, "OR" within the group
       ?developer=<slug>    - multi-select, "OR" within the group
+      ?publisher=<slug>    - multi-select, "OR" within the group
       ?year_from=YYYY      - release_year >= YYYY
       ?year_to=YYYY        - release_year <= YYYY
       ?search=<string>     - search by title (icontains)
@@ -27,6 +28,11 @@ class GameFilter(django_filters.FilterSet):
         to_field_name="slug",
         queryset=Developer.objects.all(),
     )
+    publisher = django_filters.ModelMultipleChoiceFilter(
+        field_name="publisher__slug",
+        to_field_name="slug",
+        queryset=Developer.objects.all(),
+    )
     year_from = django_filters.NumberFilter(
         field_name="release_year",
         lookup_expr="gte",
@@ -39,7 +45,14 @@ class GameFilter(django_filters.FilterSet):
 
     class Meta:
         model = Game
-        fields = ("genres", "developer", "year_from", "year_to", "search")
+        fields = (
+            "genres",
+            "developer",
+            "publisher",
+            "year_from",
+            "year_to",
+            "search",
+        )
 
     def filter_search(self, queryset, name, value):
         """Case-insensitive search by title.

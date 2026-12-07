@@ -150,8 +150,27 @@ class GameBriefSerializer(serializers.ModelSerializer):
         fields = ("id", "title", "slug", "release_year", "cover")
 
 
+class DeveloperDetailSerializer(DeveloperSerializer):
+    """Public studio profile: games the company developed and published."""
+
+    developed_games = GameBriefSerializer(
+        source="games", many=True, read_only=True
+    )
+    published_games = GameBriefSerializer(many=True, read_only=True)
+
+    class Meta(DeveloperSerializer.Meta):
+        fields = (
+            "id",
+            "name",
+            "slug",
+            "developed_games",
+            "published_games",
+        )
+
+
 class GameSerializer(serializers.ModelSerializer):
     developer = DeveloperSerializer(read_only=True)
+    publisher = DeveloperSerializer(read_only=True)
     genres = GenreSerializer(many=True, read_only=True)
     steam = serializers.SerializerMethodField()
     related_games = serializers.SerializerMethodField()
@@ -167,6 +186,7 @@ class GameSerializer(serializers.ModelSerializer):
             "slug",
             "release_year",
             "developer",
+            "publisher",
             "genres",
             "description",
             "age_rating",
@@ -238,6 +258,11 @@ class GameWriteSerializer(serializers.ModelSerializer):
     developer = serializers.PrimaryKeyRelatedField(
         queryset=Developer.objects.all()
     )
+    publisher = serializers.PrimaryKeyRelatedField(
+        queryset=Developer.objects.all(),
+        required=False,
+        allow_null=True,
+    )
     genres = serializers.PrimaryKeyRelatedField(
         queryset=Genre.objects.all(),
         many=True,
@@ -256,6 +281,7 @@ class GameWriteSerializer(serializers.ModelSerializer):
             "slug",
             "release_year",
             "developer",
+            "publisher",
             "genres",
             "description",
             "age_rating",
