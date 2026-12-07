@@ -34,6 +34,7 @@ from .models import (
 )
 from .permissions import IsModerator, IsNotBlocked, is_moderator
 from .serializers import (
+    DeveloperDetailSerializer,
     DeveloperSerializer,
     GameSerializer,
     GameWriteSerializer,
@@ -87,7 +88,9 @@ class GameViewSet(viewsets.ModelViewSet):
             .values("value")[:1]
         )
         return (
-            Game.objects.select_related("developer", "steam_snapshot")
+            Game.objects.select_related(
+                "developer", "publisher", "steam_snapshot"
+            )
             .prefetch_related("genres", "related_games")
             .annotate(
                 user_rating_avg=Subquery(average_rating),
@@ -172,12 +175,30 @@ class GenreViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class DeveloperViewSet(viewsets.ReadOnlyModelViewSet):
-    """Developer directory used by the filters."""
+    """Developer directory and public studio profiles.
 
-    queryset = Developer.objects.all()
+    The list stays flat for the filters; the detail response adds the games
+    the company developed and published, newest first.
+    """
+
     serializer_class = DeveloperSerializer
     permission_classes = [AllowAny]
     lookup_field = "slug"
+
+    def get_queryset(self):
+        queryset = Developer.objects.all()
+        if self.action == "retrieve":
+            games = Game.objects.order_by("-release_year", "title")
+            queryset = queryset.prefetch_related(
+                Prefetch("games", queryset=games),
+                Prefetch("published_games", queryset=games),
+            )
+        return queryset
+
+    def get_serializer_class(self):
+        if self.action == "retrieve":
+            return DeveloperDetailSerializer
+        return DeveloperSerializer
 
 
 class StampViewSet(viewsets.ReadOnlyModelViewSet):

@@ -112,11 +112,12 @@ cd frontend; npm run lint
 cd frontend; npm run build
 ```
 
-Automated tests exist only on the backend (`backend/api/tests.py`, 210 tests):
-the list is public and paginated, detail by slug, `age_rating` is returned,
-unique slug generation; filters by genre/developer/year range/search, including
-`400` on an unknown slug or non-numeric year, and the `/api/genres/`,
-`/api/developers/` directories; user authentication (registration validation,
+Automated tests exist only on the backend (`backend/api/tests.py`, 222 tests):
+the list is public and paginated, detail by slug, `age_rating` and `publisher`
+are returned, unique slug generation; filters by genre/developer/publisher/year
+range/search, including `400` on an unknown slug or non-numeric year, and the
+`/api/genres/`, `/api/developers/` directories; public studio profiles with
+developed and published games; user authentication (registration validation,
 duplicates, password rules, login errors, issued and refreshed JWTs); reviews
 (public per-game list scoped to the game, author exposed without email, newest
 first, `404` for an unknown slug; authenticated create, duplicate rejection,
@@ -149,11 +150,11 @@ External HTTP is mocked in tests. There are no frontend tests.
 | --- | --- |
 | `backend/backend/settings.py` | settings: DRF, JWT (30 min access / 1 day refresh), pagination, SQLite, MEDIA, password validators |
 | `backend/backend/urls.py` | `/admin/`, `/api/`; media is served only when `DEBUG` |
-| `backend/api/models.py` | `Developer`, `Genre`, `Game`, `Review` (with soft-delete fields), `ReviewReply`, `Stamp`, `ReviewStamp`, `Profile` (with block fields), `UserGame`, `SteamSnapshot`, `RuleSection` + `unique_slug()` |
-| `backend/api/serializers.py` | auth serializers (`UserSerializer` with `is_blocked`, `RegisterSerializer`, `LoginSerializer`); nested `developer`/`genres`, flat `cover`, `steam`, `related_games`, `recommended_games`, `GameBriefSerializer`; review serializers (`ReviewAuthorSerializer`, `ReviewSerializer` with nested `replies`, grouped `stamps`, `is_deleted`/`deletion_reason`, `ReplySerializer`); stamp serializers (`StampSerializer`, `StampMarkCreateSerializer`), `RuleSectionSerializer`; profile serializers (`ProfileSerializer` with `is_moderator`/`is_blocked`/`block_reason`, `ProfileBioSerializer`, `ProfileGameSerializer`, `ProfileGameEntrySerializer`); `ModerationReasonSerializer` |
+| `backend/api/models.py` | `Developer` (also used as the publisher directory), `Genre`, `Game` (with nullable `publisher`), `Review` (with soft-delete fields), `ReviewReply`, `Stamp`, `ReviewStamp`, `Profile` (with block fields), `UserGame`, `SteamSnapshot`, `RuleSection` + `unique_slug()` |
+| `backend/api/serializers.py` | auth serializers (`UserSerializer` with `is_blocked`, `RegisterSerializer`, `LoginSerializer`); nested `developer`/`publisher`/`genres`, flat `cover`, `steam`, `related_games`, `recommended_games`, `GameBriefSerializer`; `DeveloperDetailSerializer` with `developed_games`/`published_games`; review serializers (`ReviewAuthorSerializer`, `ReviewSerializer` with nested `replies`, grouped `stamps`, `is_deleted`/`deletion_reason`, `ReplySerializer`); stamp serializers (`StampSerializer`, `StampMarkCreateSerializer`), `RuleSectionSerializer`; profile serializers (`ProfileSerializer` with `is_moderator`/`is_blocked`/`block_reason`, `ProfileBioSerializer`, `ProfileGameSerializer`, `ProfileGameEntrySerializer`); `ModerationReasonSerializer` |
 | `backend/api/permissions.py` | `is_moderator()` (`api.change_game`), `is_blocked()`, `IsModerator` and `IsNotBlocked` (safe methods always pass) |
-| `backend/api/filters.py` | `GameFilter`: `genres`, `developer`, `year_from`, `year_to`, `search` |
-| `backend/api/views.py` | `GameViewSet` + `GenreViewSet` + `DeveloperViewSet` + `StampViewSet` (`AllowAny`, `lookup_field = "slug"` where applicable); `RuleListView` (public, unpaginated site rules); `GameReviewListCreateView` (public review list without deleted rows, authenticated create; the author also sees their deleted review), `ReviewDetailView` (author-only PATCH/DELETE, deleted reviews hidden), `ReviewReplyCreateView` (authenticated reply), `ReplyDetailView` (author-only PATCH/DELETE), `ReviewStampCreateView`/`ReviewStampDeleteView` (authenticated stamping, one installation per request); `ReviewModerationView` (moderator soft delete), `UserBlockView`/`UserUnblockView` (moderator block switch); `UserProfileView` (public profile), `ProfileGameCreateView`/`ProfileGameDeleteView` (authenticated lists); `RegisterView` and `LoginView` (public, issue JWTs); all user writes require `IsNotBlocked`; list/retrieve trigger background refresh and recommendations |
+| `backend/api/filters.py` | `GameFilter`: `genres`, `developer`, `publisher`, `year_from`, `year_to`, `search` |
+| `backend/api/views.py` | `GameViewSet` + `GenreViewSet` + `DeveloperViewSet` + `StampViewSet` (`AllowAny`, `lookup_field = "slug"` where applicable; the developer detail returns the studio profile with developed/published games); `RuleListView` (public, unpaginated site rules); `GameReviewListCreateView` (public review list without deleted rows, authenticated create; the author also sees their deleted review), `ReviewDetailView` (author-only PATCH/DELETE, deleted reviews hidden), `ReviewReplyCreateView` (authenticated reply), `ReplyDetailView` (author-only PATCH/DELETE), `ReviewStampCreateView`/`ReviewStampDeleteView` (authenticated stamping, one installation per request); `ReviewModerationView` (moderator soft delete), `UserBlockView`/`UserUnblockView` (moderator block switch); `UserProfileView` (public profile), `ProfileGameCreateView`/`ProfileGameDeleteView` (authenticated lists); `RegisterView` and `LoginView` (public, issue JWTs); all user writes require `IsNotBlocked`; list/retrieve trigger background refresh and recommendations |
 | `backend/api/steam.py` | public Steam fetchers (no API key): current players, review summary, last news date |
 | `backend/api/services.py` | `SteamSnapshot` cache: TTL, stale-while-revalidate, background refresh, genre recommendations |
 | `backend/api/management/commands/refresh_steam.py` | cron/pre-warm command for the Steam cache (`--force`) |
@@ -301,20 +302,28 @@ Game list filters (`django-filter`, `backend/api/filters.py`):
 
 ```
 GET /api/games/?genres=rpg&genres=action&developer=fromsoftware
+                &publisher=bandai-namco
                 &year_from=2015&year_to=2020&search=witcher&page=1
 ```
 
 `Game`: `id, title, slug, release_year, developer {id,name,slug},
-genres [{id,name,slug}], description, age_rating, cover (absolute or relative
-URL), user_rating_avg, reviews_count, steam, related_games,
-recommended_games`.
+publisher {id,name,slug} | null, genres [{id,name,slug}], description,
+age_rating, cover (absolute or relative URL), user_rating_avg, reviews_count,
+steam, related_games, recommended_games`.
 `user_rating_avg` is the site's own average review rating rounded to one
 decimal (`null` without reviews); `reviews_count` is the number of reviews.
 Both are computed from `Review` on every request (subqueries, no N+1) and are
 separate from Steam's `steam.rating_stars`.
-`Genre` and `Developer`: `id, name, slug`.
+`Genre` and `Developer`: `id, name, slug` in the directories.
 `GameBrief` (inside `related_games` / `recommended_games`):
 `id, title, slug, release_year, cover`.
+
+`GET /api/developers/<slug>/` is the public studio profile:
+`id, name, slug, developed_games [GameBrief], published_games [GameBrief]`.
+`developed_games` are games where the company is `developer`,
+`published_games` are games where it is `publisher`; both are sorted by
+release year (newest first), then title, and can be empty. The list endpoint
+`GET /api/developers/` stays flat without the game lists.
 
 `steam` is `null` when `steam_appid` is not set; otherwise:
 
@@ -447,9 +456,13 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
 
 ## Data model and rules
 
-- `Developer` and `Genre`: `name` (unique) + an auto-generated `slug`.
+- `Developer` and `Genre`: `name` (unique) + an auto-generated `slug`. The
+  same `Developer` directory stores publishers, so a company can both develop
+  and publish games.
 - `Game`: `title`, `slug`, `release_year` (≥ 1950, indexed), FK `developer`
-  (`on_delete=PROTECT`, `related_name="games"`), M2M `genres` (`blank=True`),
+  (`on_delete=PROTECT`, `related_name="games"`), nullable FK `publisher` (the
+  same `Developer` model, `on_delete=PROTECT`,
+  `related_name="published_games"`), M2M `genres` (`blank=True`),
   `description`, `age_rating` (free-form string, e.g. `18+`/`PEGI 16`),
   `cover` (`games/covers/`), `created_at`, `steam_appid` (unique, nullable),
   M2M `related_games` (self, non-symmetrical, `related_name="related_to"`).
@@ -504,7 +517,7 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   0004 — `Review`, 0005 — `Review.rating`, 0006 — `ReviewReply`,
   0007 — `Stamp`, `ReviewStamp`, 0008 — `Profile`, `UserGame`, 0009 —
   `Profile.bio`, 0010 — review soft-delete and profile block fields,
-  0011 — `RuleSection`).
+  0011 — `RuleSection`, 0012 — `Game.publisher`).
   After changing models: `manage.py makemigrations api && manage.py migrate`.
 
 ## Conventions
