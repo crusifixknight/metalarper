@@ -180,6 +180,7 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/lib/reviews-api.ts` | server-side client for `POST /api/games/<slug>/reviews/`, `PATCH`/`DELETE /api/reviews/<id>/`, moderator `POST /api/reviews/<id>/moderation/`, replies (`POST /api/reviews/<id>/replies/`, `PATCH`/`DELETE /api/replies/<id>/`), and stamps (`POST /api/reviews/<id>/stamps/`, `DELETE /api/reviews/<id>/stamps/<stamp_id>/`); `ReviewApiError` with per-field errors |
 | `frontend/lib/review-form.ts` | `ReviewFormState`/`ReviewFieldErrors` and `ReplyFormState`/`ReplyFieldErrors` shared with the review actions, the reply length limit, plus the Russian plural helper `formatReviewCount` |
 | `frontend/lib/review-format.ts` | shared date formatter for review and reply cards |
+| `frontend/lib/popular-review.ts` | `getPopularReview()`: the active review with the most stamp installations (repeats count), ties to the earliest review; `countReviewStamps()` |
 | `frontend/app/actions/auth.ts` | Server Actions `loginAction`, `registerAction`, `logoutAction`; revalidate the root layout |
 | `frontend/app/actions/reviews.ts` | Server Actions `createReviewAction`, `updateReviewAction`, `deleteReviewAction`, `createReplyAction`, `updateReplyAction`, `deleteReplyAction`, `addStampAction`, `removeStampAction`: validate the form, refresh an expired access token once, revalidate the game page |
 | `frontend/lib/profiles-api.ts` | profile client: `addProfileGame`, `removeProfileGame`, `updateProfile`, `uploadAvatar`, `resetAvatar`, moderator `blockProfile`/`unblockProfile`, `ProfileApiError` with per-field errors |
@@ -196,10 +197,10 @@ External HTTP is mocked in tests. There are no frontend tests.
 | `frontend/components/GameMeta.tsx` | compact game metadata: site review rating linked to `#reviews`, last update, current players, Steam link |
 | `frontend/components/StarRating.tsx` | five-star fractional rating with an accessible label |
 | `frontend/components/GameMiniCard.tsx` | compact card for related and recommended games |
-| `frontend/components/reviews/ReviewSection.tsx` | server section «Рецензии»: sign-in hint or the review form, the review list, the stamp catalog, and the summary |
+| `frontend/components/reviews/ReviewSection.tsx` | server section «Рецензии»: sign-in hint or the review form, the most popular review in its own block, the review list without it, the stamp catalog, and the summary |
 | `frontend/components/reviews/ReviewForm.tsx` | client create/edit form (`useActionState` + review Server Actions); the star rating is mandatory |
 | `frontend/components/reviews/StarInput.tsx` | client 1–5 star radio picker with keyboard support and a hidden `rating` field |
-| `frontend/components/reviews/ReviewCard.tsx` | one review (author linked to the profile, date, stars, text, stamp chips, replies); the owner can edit or delete it, any signed-in user can reply or stamp, moderators can soft-delete someone else's review with a reason; deleted reviews render a reason placeholder |
+| `frontend/components/reviews/ReviewCard.tsx` | one review (author linked to the profile, date, stars, text, stamp chips, replies); the owner can edit or delete it, any signed-in user can reply or stamp, moderators can soft-delete someone else's review with a reason; deleted reviews render a reason placeholder; the optional `isPopular` adds the «Самый популярный отзыв» label and highlight |
 | `frontend/components/moderator/ModerationReasonForm.tsx` | client mandatory-reason form shared by review deletion and profile blocking |
 | `frontend/components/moderator/ProfileBlockControl.tsx` | moderator-only block/unblock switch on a public profile, with the reason form |
 | `frontend/components/reviews/ReplyForm.tsx` | client create/edit reply form (`useActionState` + reply Server Actions) |
@@ -557,6 +558,14 @@ External Steam data never blocks a catalog request (stale-while-revalidate):
   (`RuleSection`, inline `order`); there is no draft flag. The only entry point
   is the «Правила сайта» link in `SiteFooter`, which the root layout renders for
   every page.
+- The most popular review is computed on the frontend by
+  `getPopularReview()` (`lib/popular-review.ts`) from the full review list that
+  `ReviewSection` already collects: the API is not involved. Popularity is the
+  sum of `stamps[].count`, so repeated installations count; deleted reviews and
+  reviews without stamps never win; ties go to the earliest review, then the
+  lower id. The winner gets the highlighted «Самый популярный отзыв» block above
+  the form/list and is removed from the regular list, while the average rating
+  and the star distribution still include it.
 - The manual «Избранное» list is the only editable game list. «Недавно играл»
   is computed by `ProfileSerializer` from the user's latest `Review` rows (up
   to 8 distinct games, newest review first, replies ignored); legacy
