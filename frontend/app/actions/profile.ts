@@ -28,6 +28,7 @@ const PICKER_LIMIT = 8;
 const EMPTY_FILTERS: CatalogFilters = {
   genres: [],
   developer: null,
+  publisher: null,
   yearFrom: null,
   yearTo: null,
   search: "",

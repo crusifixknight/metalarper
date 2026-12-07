@@ -50,6 +50,25 @@ function parseId(value: FormDataEntryValue | null): number | null {
   return Number.isFinite(id) && id > 0 ? id : null;
 }
 
+/** Optional relation: an empty value means "not set". */
+function parseOptionalId(
+  value: FormDataEntryValue | null,
+  name: string,
+  fieldErrors: Record<string, string>,
+): number | null {
+  if (value === null || (typeof value === "string" && value.trim() === "")) {
+    return null;
+  }
+
+  const id = parseId(value);
+
+  if (id === null) {
+    fieldErrors[name] = "Некорректное значение.";
+  }
+
+  return id;
+}
+
 function parseIds(
   formData: FormData,
   name: string,
@@ -103,6 +122,12 @@ export function parseGameForm(formData: FormData): ParseGameFormResult {
     fieldErrors.developer = "Выберите студию.";
   }
 
+  const publisher = parseOptionalId(
+    formData.get("publisher"),
+    "publisher",
+    fieldErrors,
+  );
+
   const genres = parseIds(formData, "genres", fieldErrors);
   const relatedGames = parseIds(formData, "related_games", fieldErrors);
 
@@ -154,6 +179,7 @@ export function parseGameForm(formData: FormData): ParseGameFormResult {
         title,
         release_year: releaseYear,
         developer: developer as number,
+        publisher,
         genres,
         description,
         age_rating: ageRating,
@@ -170,6 +196,7 @@ const FIELD_LABELS: Record<string, string> = {
   title: "Название",
   release_year: "Год выпуска",
   developer: "Студия",
+  publisher: "Издатель",
   genres: "Жанры",
   description: "Описание",
   age_rating: "Возрастной рейтинг",

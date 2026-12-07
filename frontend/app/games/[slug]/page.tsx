@@ -89,9 +89,28 @@ async function GameDetails({ params }: GamePageProps) {
               {game.release_year}
             </dd>
 
-            <dt>Студия</dt>
+            <dt>Разработчик</dt>
             <dd className="font-medium text-gray-900 dark:text-gray-100">
-              {game.developer.name}
+              <Link
+                href={`/studios/${game.developer.slug}`}
+                className="text-blue-600 hover:underline dark:text-blue-400"
+              >
+                {game.developer.name}
+              </Link>
+            </dd>
+
+            <dt>Издатель</dt>
+            <dd className="font-medium text-gray-900 dark:text-gray-100">
+              {game.publisher ? (
+                <Link
+                  href={`/studios/${game.publisher.slug}`}
+                  className="text-blue-600 hover:underline dark:text-blue-400"
+                >
+                  {game.publisher.name}
+                </Link>
+              ) : (
+                "—"
+              )}
             </dd>
 
             <dt>Жанры</dt>
